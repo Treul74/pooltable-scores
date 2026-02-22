@@ -1,0 +1,59 @@
+{
+  "expo": {
+    "name": "pool-tablescore",
+    "slug": "pool-tablescore",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "pool-tablescore",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.sweatyhands.pooltablescore"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "edgeToEdgeEnabled": true,
+      "softwareKeyboardLayoutMode": "pan",
+      "package": "com.sweatyhands.pooltablescore"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "static",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#ffffff"
+        }
+      ],
+      "expo-sqlite"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "6cf9efdc-07ff-4f35-aaa4-a1f8dcbb6643"
+      }
+    },
+    "owner": "sweatyhands",
+    "updates": {
+      "url": "https://u.expo.dev/6cf9efdc-07ff-4f35-aaa4-a1f8dcbb6643"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    }
+  }
+}

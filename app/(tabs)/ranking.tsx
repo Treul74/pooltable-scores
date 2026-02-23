@@ -5,7 +5,6 @@ import {
   Text,
   FlatList,
   TouchableOpacity,
-  RefreshControl,
   Animated,
   LayoutAnimation,
   Platform,
@@ -20,7 +19,14 @@ import { TAB_BAR_BASE_HEIGHT } from '@/app/(tabs)/_layout';
 import { BallChip } from '@/components/pool/BallChip';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { Player } from '@/engine/numericalRotation/types';
-import type { PlayerStats } from '@/contexts/HistoryContext';
+
+type PlayerStats = {
+  id: string;
+  name: string;
+  totalWins: number;
+  totalPoints: number;
+  gamesPlayed: number;
+};
 
 if (Platform.OS === 'android') {
   UIManager.setLayoutAnimationEnabledExperimental?.(true);
@@ -38,7 +44,7 @@ const TAB_W = 100;
 
 export default function RankingScreen() {
   const { match } = useGame();
-  const { isLoading, refreshMatches, playerStats, matches } = useHistory();
+  const { matches } = useHistory();
   const insets = useSafeAreaInsets();
   const listBottomPadding = (Platform.OS === 'ios' ? TAB_BAR_BASE_HEIGHT + insets.bottom : insets.bottom) + 16;
 
@@ -120,30 +126,49 @@ export default function RankingScreen() {
   }, [match]);
 
   // ─── Global derived values ────────────────────────────────────────────────
+  const globalStats = useMemo<PlayerStats[]>(() => {
+    const map = new Map<string, PlayerStats>();
+    for (const m of matches) {
+      for (const s of m.finalStandings) {
+        const key = s.name.trim().toLowerCase();
+        if (!map.has(key)) {
+          map.set(key, { id: key, name: s.name, totalWins: 0, totalPoints: 0, gamesPlayed: 0 });
+        }
+        const entry = map.get(key)!;
+        entry.gamesPlayed += 1;
+        entry.totalPoints += s.finalScore;
+        if (s.playerId === m.winnerId) entry.totalWins += 1;
+      }
+    }
+    return Array.from(map.values());
+  }, [matches]);
+
   const globalSorted = useMemo<PlayerStats[]>(() => {
-    return [...playerStats].sort((a, b) => {
+    return [...globalStats].sort((a, b) => {
       if (b.totalWins !== a.totalWins) return b.totalWins - a.totalWins;
       if (b.totalPoints !== a.totalPoints) return b.totalPoints - a.totalPoints;
       return a.gamesPlayed - b.gamesPlayed;
     });
-  }, [playerStats]);
+  }, [globalStats]);
 
   const winStreaks = useMemo(() => {
     const map = new Map<string, number>();
     if (!matches.length) return map;
-    const sorted = [...matches].sort((a, b) => b.completedAt - a.completedAt);
-    for (const stats of playerStats) {
-      const participated = sorted.filter((m) => m.players.some((p) => p.name === stats.name));
+    const sorted = [...matches].sort((a, b) => b.timestamp - a.timestamp);
+    for (const stats of globalStats) {
+      const participated = sorted.filter((m) =>
+        m.finalStandings.some((p) => p.name.trim().toLowerCase() === stats.id)
+      );
       let streak = 0;
       for (const m of participated) {
-        const entry = m.players.find((p) => p.name === stats.name);
+        const entry = m.finalStandings.find((p) => p.name.trim().toLowerCase() === stats.id);
         if (entry?.finalRank === 1) streak++;
         else break;
       }
-      map.set(stats.name, streak);
+      map.set(stats.id, streak);
     }
     return map;
-  }, [matches, playerStats]);
+  }, [matches, globalStats]);
 
   // ─── Accordion toggle ─────────────────────────────────────────────────────
   const toggleExpand = useCallback((playerId: string) => {
@@ -270,7 +295,7 @@ export default function RankingScreen() {
   // ─── Render: Global card ──────────────────────────────────────────────────
   const renderGlobalCard = useCallback(
     ({ item, index }: { item: PlayerStats; index: number }) => {
-      const streak = winStreaks.get(item.name) ?? 0;
+      const streak = winStreaks.get(item.id) ?? 0;
       const isTop = index === 0;
       const medalColor =
         index === 0 ? GOLD : index === 1 ? SILVER : index === 2 ? BRONZE : muted;
@@ -430,7 +455,7 @@ export default function RankingScreen() {
               </Text>
             </View>
           )
-        ) : globalSorted.length === 0 && !isLoading ? (
+        ) : globalSorted.length === 0 ? (
           <View style={styles.emptyState}>
             <MaterialIcons name="leaderboard" size={64} color={muted} />
             <Text style={[styles.emptyTitle, { color: muted }]}>No Leaderboard Yet</Text>
@@ -441,16 +466,9 @@ export default function RankingScreen() {
         ) : (
           <FlatList
             data={globalSorted}
-            keyExtractor={(item) => item.name}
+            keyExtractor={(item) => item.id}
             renderItem={renderGlobalCard}
             contentContainerStyle={[styles.listPad, { paddingBottom: listBottomPadding }]}
-            refreshControl={
-              <RefreshControl
-                refreshing={isLoading}
-                onRefresh={refreshMatches}
-                tintColor={primary}
-              />
-            }
           />
         )}
       </Animated.View>

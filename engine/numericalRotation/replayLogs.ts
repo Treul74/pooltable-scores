@@ -110,6 +110,16 @@ export function replayLogs(setup: MatchSetup, intents: IntentLogEntry[]): MatchS
     if (isGameOver) break;
     if (players.length === 0) break;
 
+    // Honour manual player-selection override when present.
+    if (
+      intent.playerIndexOverride !== undefined &&
+      intent.playerIndexOverride >= 0 &&
+      intent.playerIndexOverride < players.length &&
+      !players[intent.playerIndexOverride]?.isEliminated
+    ) {
+      currentPlayerIndex = intent.playerIndexOverride;
+    }
+
     // Ensure we never land on an eliminated player.
     currentPlayerIndex = ensureCurrentPlayerNotEliminated(players, currentPlayerIndex);
 
@@ -164,6 +174,7 @@ export function replayLogs(setup: MatchSetup, intents: IntentLogEntry[]): MatchS
       outcome: intent.outcome,
       value,
       wasEdited: intent.wasEdited,
+      manualOverride: intent.manualOverride,
     });
 
     // Win conditions.
@@ -204,6 +215,7 @@ export function validateIntentLog(setup: MatchSetup, intents: IntentLogEntry[]):
 
   for (const intent of chron) {
     if (intent.outcome === 'NEXT') continue;
+    if (intent.outcome === 'RACE') continue; // Manual races can use any ball in range
 
     if (!remainingBalls.includes(intent.resolvedBall)) return false;
 

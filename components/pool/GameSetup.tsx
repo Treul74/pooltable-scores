@@ -1,21 +1,30 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { StyleSheet, View, Text, TextInput, TouchableOpacity, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTabBarOverlap } from '@/hooks/useTabBarOverlap';
 import { useThemeColor } from '@/hooks/useThemeColor';
 import { Stepper } from './Stepper';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import * as Haptics from 'expo-haptics';
+import { useGameSettings } from '@/contexts/GameSettingsContext';
 
 interface GameSetupProps {
   onStartGame: (startBall: number, endBall: number, playerNames: string[]) => void;
 }
 
 export function GameSetup({ onStartGame }: GameSetupProps) {
-  const [startBall, setStartBall] = useState(5);
-  const [endBall, setEndBall] = useState(15);
+  const { settings, setLastSetup } = useGameSettings();
+  const saved = settings.lastSetup;
+
+  const [startBall, setStartBall] = useState(saved?.startBall ?? 5);
+  const [endBall, setEndBall] = useState(saved?.endBall ?? 15);
   const [playerName, setPlayerName] = useState('');
-  const [players, setPlayers] = useState<string[]>([]);
+  const [players, setPlayers] = useState<string[]>(saved?.players ?? []);
+  const [inputFocused, setInputFocused] = useState(false);
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const insets = useSafeAreaInsets();
+  // The START GAME footer must sit above the iOS floating tab bar.
+  const tabBarOverlap = useTabBarOverlap();
 
   const backgroundColor = useThemeColor({}, 'background');
   const textColor = useThemeColor({}, 'text');
@@ -26,17 +35,22 @@ export function GameSetup({ onStartGame }: GameSetupProps) {
 
   const handleAddPlayer = () => {
     const trimmedName = playerName.trim();
-    if (trimmedName === '') return;
+    if (trimmedName === '') {
+      inputRef.current?.focus();
+      return;
+    }
 
     const isDuplicate = players.some(p => p.toLowerCase() === trimmedName.toLowerCase());
     if (isDuplicate) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      inputRef.current?.focus();
       return;
     }
 
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setPlayers([...players, trimmedName]);
+    setPlayers(prev => [...prev, trimmedName]);
     setPlayerName('');
+    inputRef.current?.focus();
   };
 
   const handleRemovePlayer = (index: number) => {
@@ -63,6 +77,7 @@ export function GameSetup({ onStartGame }: GameSetupProps) {
   const handleStartGame = () => {
     if (players.length < 2) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setLastSetup({ startBall, endBall, players });
     onStartGame(startBall, endBall, players);
   };
 
@@ -103,11 +118,8 @@ export function GameSetup({ onStartGame }: GameSetupProps) {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       style={[styles.container, { backgroundColor }]}
     >
-      <ScrollView contentContainerStyle={[styles.scrollContent, { paddingTop: insets.top + 16, paddingBottom: 120 + insets.bottom }]}>
+      <ScrollView contentContainerStyle={[styles.scrollContent, { paddingTop: insets.top + 16, paddingBottom: 120 + tabBarOverlap }]}>
         <View style={styles.headerContainer}>
-          <View style={styles.iconBadge}>
-          <MaterialIcons name="settings" size={20} color="#ffffff" />
-        </View>
           <View>
             <Text style={[styles.title, { color: textColor }]}>SETUP MATCH</Text>
             <Text style={[styles.subtitle, { color: mutedColor }]}>Configure Rules & Players</Text>
@@ -142,15 +154,29 @@ export function GameSetup({ onStartGame }: GameSetupProps) {
 
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: mutedColor }]}>LINEUP</Text>
-          <View style={[styles.inputContainer, { backgroundColor: cardBackground }]}>
+          <View
+            style={[
+              styles.inputContainer,
+              {
+                backgroundColor: cardBackground,
+                borderWidth: 1.5,
+                borderColor: inputFocused ? primaryColor : borderColor,
+              },
+            ]}
+          >
             <TextInput
+              ref={inputRef}
               style={[styles.input, { color: textColor }]}
-              placeholder="Add new player..."
+              placeholder="Enter New Player's Name"
               placeholderTextColor={mutedColor}
               value={playerName}
               onChangeText={setPlayerName}
               onSubmitEditing={handleAddPlayer}
+              onFocus={() => setInputFocused(true)}
+              onBlur={() => setInputFocused(false)}
               returnKeyType="done"
+              blurOnSubmit={false}
+              underlineColorAndroid="transparent"
             />
             <TouchableOpacity onPress={handleAddPlayer} style={[styles.addButton, { backgroundColor: primaryColor }]}>
               <MaterialIcons name="person-add" size={18} color="#ffffff" />
@@ -197,7 +223,7 @@ export function GameSetup({ onStartGame }: GameSetupProps) {
         </View>
       </ScrollView>
 
-      <View style={[styles.footer, { paddingBottom: insets.bottom + 12 }]}>
+      <View style={[styles.footer, { paddingBottom: tabBarOverlap + 12 }]}>
         <TouchableOpacity
           onPress={handleStartGame}
           disabled={players.length < 2}
@@ -219,7 +245,6 @@ export function GameSetup({ onStartGame }: GameSetupProps) {
           style={[styles.resetButton, { borderColor }]}
           activeOpacity={0.8}
         >
-          <MaterialIcons name="refresh" size={18} color={mutedColor} />
           <Text style={[styles.resetButtonText, { color: mutedColor }]}>RESET SETUP</Text>
         </TouchableOpacity>
       </View>
@@ -239,14 +264,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 20,
     gap: 10,
-  },
-  iconBadge: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: '#3b82f6',
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   title: {
     fontSize: 16,
@@ -294,6 +311,18 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     paddingVertical: 10,
+    borderWidth: 0,
+    borderColor: 'transparent',
+    backgroundColor: 'transparent',
+    ...(Platform.OS === 'web' ? {
+      outlineStyle: 'none',
+      outlineWidth: 0,
+      outlineColor: 'transparent',
+      boxShadow: 'none',
+      borderStyle: 'none',
+      appearance: 'none',
+      WebkitAppearance: 'none',
+    } as object : {}),
   },
   addButton: {
     width: 36,

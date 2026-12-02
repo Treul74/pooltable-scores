@@ -1,7 +1,6 @@
 import React from 'react';
 import { StyleSheet, View, Text, TouchableOpacity } from 'react-native';
 import { useThemeColor } from '@/hooks/useThemeColor';
-import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import * as Haptics from 'expo-haptics';
 
 interface BallChipProps {
@@ -9,17 +8,23 @@ interface BallChipProps {
   selected?: boolean;
   potted?: boolean;
   race?: boolean;
+  noPoint?: boolean;
   onPress?: () => void;
   size?: 'small' | 'medium' | 'large';
 }
 
-export function BallChip({ number, selected, potted, race, onPress, size = 'medium' }: BallChipProps) {
-  const backgroundColor = useThemeColor(
+export function BallChip({ number, selected, potted, race, noPoint, onPress, size = 'medium' }: BallChipProps) {
+  const defaultBg = useThemeColor(
     {},
     selected ? 'ballSelected' : potted ? 'ballPotted' : race ? 'ballRace' : 'ballDefault'
   );
-  const textColor = useThemeColor({}, selected || potted || race ? 'background' : 'text');
-  const borderColor = useThemeColor({}, selected ? 'primary' : 'transparent');
+  const dangerColor = useThemeColor({}, 'danger');
+  const defaultTextColor = useThemeColor({}, selected || potted || race ? 'background' : 'text');
+  const primaryColor = useThemeColor({}, 'primary');
+
+  const backgroundColor = noPoint ? 'transparent' : defaultBg;
+  const textColor = noPoint ? dangerColor : defaultTextColor;
+  const borderColor = noPoint ? dangerColor : selected ? primaryColor : 'transparent';
 
   const sizeMap = {
     small: 34,
@@ -52,7 +57,7 @@ export function BallChip({ number, selected, potted, race, onPress, size = 'medi
         styles.container,
         {
           backgroundColor,
-          borderColor: selected ? borderColor : 'transparent',
+          borderColor: noPoint || selected ? borderColor : 'transparent',
           width: diameter,
           height: diameter,
           borderRadius: diameter / 2,
@@ -65,7 +70,7 @@ export function BallChip({ number, selected, potted, race, onPress, size = 'medi
       ]}
       activeOpacity={0.96}
     >
-      <Text style={[styles.number, { color: textColor, fontSize }]}>{number}</Text>
+      <Text style={[styles.number, { color: textColor, fontSize, textDecorationLine: noPoint ? 'line-through' : 'none' }]}>{number}</Text>
     </Component>
   );
 }

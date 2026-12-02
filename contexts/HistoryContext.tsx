@@ -1,29 +1,18 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
-import * as KVStore from 'expo-sqlite/kv-store';
-import type { Player, TurnLogEntry } from '@/engine/numericalRotation/types';
+import React, { createContext, useCallback, useContext, useMemo } from 'react';
 
-// ─── Types ────────────────────────────────────────────────────────────────────
+import { useAppData } from '@/contexts/AppDataContext';
+import {
+  settleProfileBalance,
+  type FinalStandingEntry,
+  type PlayerProfile,
+  type VictoryMethod,
+} from '@/engine/history';
+import type { TurnLogEntry } from '@/engine/numericalRotation/types';
+import type { ArchiveMatchEntry } from '@/storage/types';
 
-export type VictoryMethod = 'Final Clearance' | 'Last Standing' | 'Math Proof';
+export type { FinalStandingEntry, PlayerProfile, VictoryMethod };
 
-export interface PlayerProfile {
-  id: string;
-  name: string;
-  lifetimeWins: number;
-  lifetimePoints: number;
-  totalGamesPlayed: number;
-  tokenBalance: number;
-  totalRaces: number;
-}
-
-export interface FinalStandingEntry {
-  playerId: string;
-  name: string;
-  finalScore: number;
-  racesCommitted: number;
-  finalRank: number;
-}
-
+/** A finished match as the History screens show it. */
 export interface MatchArchive {
   matchId: string;
   timestamp: number;
@@ -34,186 +23,51 @@ export interface MatchArchive {
   fullLogs: TurnLogEntry[];
 }
 
-export interface ArchiveMatchInput {
-  winnerId: string;
-  victoryMethod: VictoryMethod;
-  ballRange: { start: number; end: number };
-  players: Player[];
-  logs: TurnLogEntry[];
-}
-
-// ─── Storage ──────────────────────────────────────────────────────────────────
-
-const MATCHES_KEY = 'history_matches_v1';
-const PROFILES_KEY = 'history_profiles_v1';
-
-async function saveMatchesAsync(matches: MatchArchive[]): Promise<void> {
-  try {
-    await KVStore.setItem(MATCHES_KEY, JSON.stringify(matches));
-  } catch (e) {
-    console.error('[History] save matches error:', e);
-  }
-}
-
-async function saveProfilesAsync(profiles: PlayerProfile[]): Promise<void> {
-  try {
-    await KVStore.setItem(PROFILES_KEY, JSON.stringify(profiles));
-  } catch (e) {
-    console.error('[History] save profiles error:', e);
-  }
-}
-
-// ─── Computation ──────────────────────────────────────────────────────────────
-
-function buildProfilesFromMatches(matches: MatchArchive[]): PlayerProfile[] {
-  const map = new Map<string, PlayerProfile>();
-
-  for (const match of matches) {
-    for (const s of match.finalStandings) {
-      if (!map.has(s.playerId)) {
-        map.set(s.playerId, {
-          id: s.playerId,
-          name: s.name,
-          lifetimeWins: 0,
-          lifetimePoints: 0,
-          totalGamesPlayed: 0,
-          tokenBalance: 0,
-          totalRaces: 0,
-        });
-      }
-    }
-  }
-
-  const chronological = [...matches].sort((a, b) => a.timestamp - b.timestamp);
-  for (const match of chronological) {
-    for (const s of match.finalStandings) {
-      const p = map.get(s.playerId)!;
-      p.totalGamesPlayed += 1;
-      p.lifetimePoints += s.finalScore;
-      p.totalRaces += s.racesCommitted;
-      if (s.playerId === match.winnerId) {
-        p.lifetimeWins += 1;
-        p.tokenBalance += 1;
-      } else {
-        p.tokenBalance -= 1;
-      }
-    }
-  }
-
-  return Array.from(map.values());
-}
-
-function generateMatchId(): string {
-  return `match-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-// ─── Initial State ────────────────────────────────────────────────────────────
-
-interface HistoryState {
-  matches: MatchArchive[];
-  playerProfiles: PlayerProfile[];
-}
-
-function loadInitialState(): HistoryState {
-  let matches: MatchArchive[] = [];
-  let profiles: PlayerProfile[] | null = null;
-
-  try {
-    const raw = KVStore.getItemSync(MATCHES_KEY);
-    if (raw) matches = JSON.parse(raw) as MatchArchive[];
-  } catch {}
-
-  try {
-    const raw = KVStore.getItemSync(PROFILES_KEY);
-    if (raw) profiles = JSON.parse(raw) as PlayerProfile[];
-  } catch {}
-
+function toMatchArchive(entry: ArchiveMatchEntry): MatchArchive {
   return {
-    matches,
-    playerProfiles: profiles ?? buildProfilesFromMatches(matches),
+    matchId: entry.matchId,
+    timestamp: entry.timestamp,
+    winnerId: entry.winnerId,
+    victoryMethod: entry.victoryMethod,
+    ballRange: entry.ballRange,
+    finalStandings: entry.finalStandings,
+    fullLogs: entry.logs,
   };
 }
-
-// ─── Context ──────────────────────────────────────────────────────────────────
 
 interface HistoryContextType {
   matches: MatchArchive[];
   playerProfiles: PlayerProfile[];
   lifetimeMatches: number;
+  /** Total tokens owed by players with a negative balance. */
   outstandingBalance: number;
   dominantPlayer: PlayerProfile | null;
-  archiveMatch: (input: ArchiveMatchInput) => void;
+  /** Remove a match from History and take it back out of the players' stats. */
   deleteMatch: (matchId: string) => void;
-  settleBalance: (playerId: string) => void;
+  /** Mark a player's balance as paid (back to 0). */
+  settleBalance: (profileId: string) => void;
 }
 
 const HistoryContext = createContext<HistoryContextType | null>(null);
 
+/** Read-only views of the match archive, plus the few History actions. Data lives in AppDataContext. */
 export function HistoryProvider({ children }: { children: React.ReactNode }) {
-  const [{ matches, playerProfiles }, setState] = useState<HistoryState>(loadInitialState);
+  const { matchArchive, playerProfiles, removeArchivedMatch, setPlayerProfiles } = useAppData();
 
-  const archiveMatch = useCallback((input: ArchiveMatchInput) => {
-    const sorted = [...input.players].sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      if (a.racesCommitted !== b.racesCommitted) return a.racesCommitted - b.racesCommitted;
-      return a.originalIndex - b.originalIndex;
-    });
+  const matches = useMemo(() => matchArchive.map(toMatchArchive), [matchArchive]);
 
-    const finalStandings: FinalStandingEntry[] = sorted.map((p, idx) => ({
-      playerId: p.id,
-      name: p.name,
-      finalScore: p.score,
-      racesCommitted: p.racesCommitted,
-      finalRank: idx + 1,
-    }));
+  const deleteMatch = useCallback(
+    (matchId: string) => void removeArchivedMatch(matchId),
+    [removeArchivedMatch],
+  );
 
-    const archive: MatchArchive = {
-      matchId: generateMatchId(),
-      timestamp: Date.now(),
-      winnerId: input.winnerId,
-      victoryMethod: input.victoryMethod,
-      ballRange: input.ballRange,
-      finalStandings,
-      fullLogs: input.logs,
-    };
-
-    setState((prev) => {
-      const nextMatches = [...prev.matches, archive];
-      const nextProfiles = buildProfilesFromMatches(nextMatches);
-      saveMatchesAsync(nextMatches);
-      saveProfilesAsync(nextProfiles);
-      return { matches: nextMatches, playerProfiles: nextProfiles };
-    });
-  }, []);
-
-  const deleteMatch = useCallback((matchId: string) => {
-    setState((prev) => {
-      const nextMatches = prev.matches.filter((m) => m.matchId !== matchId);
-      const nextProfiles = buildProfilesFromMatches(nextMatches);
-      saveMatchesAsync(nextMatches);
-      saveProfilesAsync(nextProfiles);
-      return { matches: nextMatches, playerProfiles: nextProfiles };
-    });
-  }, []);
-
-  const settleBalance = useCallback((playerId: string) => {
-    setState((prev) => {
-      const nextProfiles = prev.playerProfiles.map((p) =>
-        p.id === playerId ? { ...p, tokenBalance: 0 } : p,
-      );
-      saveProfilesAsync(nextProfiles);
-      return { ...prev, playerProfiles: nextProfiles };
-    });
-  }, []);
-
-  const lifetimeMatches = useMemo(() => matches.length, [matches]);
+  const settleBalance = useCallback(
+    (profileId: string) => void setPlayerProfiles(settleProfileBalance(playerProfiles, profileId)),
+    [playerProfiles, setPlayerProfiles],
+  );
 
   const outstandingBalance = useMemo(
-    () =>
-      playerProfiles.reduce(
-        (sum, p) => sum + (p.tokenBalance < 0 ? Math.abs(p.tokenBalance) : 0),
-        0,
-      ),
+    () => playerProfiles.reduce((sum, p) => sum + (p.tokenBalance < 0 ? -p.tokenBalance : 0), 0),
     [playerProfiles],
   );
 
@@ -230,23 +84,13 @@ export function HistoryProvider({ children }: { children: React.ReactNode }) {
     () => ({
       matches,
       playerProfiles,
-      lifetimeMatches,
+      lifetimeMatches: matches.length,
       outstandingBalance,
       dominantPlayer,
-      archiveMatch,
       deleteMatch,
       settleBalance,
     }),
-    [
-      matches,
-      playerProfiles,
-      lifetimeMatches,
-      outstandingBalance,
-      dominantPlayer,
-      archiveMatch,
-      deleteMatch,
-      settleBalance,
-    ],
+    [matches, playerProfiles, outstandingBalance, dominantPlayer, deleteMatch, settleBalance],
   );
 
   return <HistoryContext.Provider value={value}>{children}</HistoryContext.Provider>;

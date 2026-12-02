@@ -1,21 +1,34 @@
-import { Tabs } from 'expo-router';
-import React from 'react';
+import { Tabs, router } from 'expo-router';
+import React, { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { HapticTab } from '@/components/HapticTab';
+import { AppTour } from '@/components/onboarding/AppTour';
 import { IconSymbol } from '@/components/ui/IconSymbol';
 import TabBarBackground from '@/components/ui/TabBarBackground';
 import { Colors } from '@/constants/Colors';
 import { useColorScheme } from '@/hooks/useColorScheme';
+import { useAuth } from '@/contexts/AuthContext';
 
 export const TAB_BAR_BASE_HEIGHT = 64;
 
 export default function TabLayout() {
   const colorScheme = useColorScheme();
   const insets = useSafeAreaInsets();
+  // `user` stays set offline (cached session), so the tabs keep working without internet.
+  const { user, authLoading } = useAuth();
+
+  useEffect(() => {
+    if (!authLoading && !user) {
+      router.replace('/(auth)/sign-in');
+    }
+  }, [user, authLoading]);
+
+  if (authLoading || !user) return null;
 
   return (
+    <>
     <Tabs
       screenOptions={{
         tabBarActiveTintColor: Colors[colorScheme ?? 'light'].tint,
@@ -71,5 +84,8 @@ export default function TabLayout() {
         }}
       />
     </Tabs>
+    {/* First-time tour: shown once per device, replayable from Settings. */}
+    <AppTour />
+    </>
   );
 }

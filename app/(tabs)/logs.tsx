@@ -1,3 +1,20 @@
+import { HamburgerButton } from '@/components/navigation/AppSideMenu';
+import { SafeScreen } from '@/components/SafeScreen';
+import type {
+  IntentLogEntry,
+  MatchSetup,
+  MatchState,
+  Outcome,
+  TurnLogEntry,
+} from '@/contexts/GameContext';
+import { SafeModal, useSafeOverlayPadding } from '@/components/SafeModal';
+import { useGame } from '@/contexts/GameContext';
+import { useHistory } from '@/contexts/HistoryContext';
+import { replayLogs, validateIntentLog } from '@/engine/numericalRotation/replayLogs';
+import { useTabBarOverlap } from '@/hooks/useTabBarOverlap';
+import { useThemeColor } from '@/hooks/useThemeColor';
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import * as Haptics from 'expo-haptics';
 import React, {
   useCallback,
   useEffect,
@@ -6,37 +23,18 @@ import React, {
   useState,
 } from 'react';
 import {
-  Animated,
   FlatList,
-  LayoutAnimation,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  UIManager,
   View,
 } from 'react-native';
-import { Swipeable } from 'react-native-gesture-handler';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { useGame } from '@/contexts/GameContext';
-import type {
-  IntentLogEntry,
-  MatchSetup,
-  MatchState,
-  Outcome,
-  TurnLogEntry,
-} from '@/contexts/GameContext';
-import { useThemeColor } from '@/hooks/useThemeColor';
-import { SafeScreen } from '@/components/SafeScreen';
-import { TAB_BAR_BASE_HEIGHT } from '@/app/(tabs)/_layout';
-import { replayLogs } from '@/engine/numericalRotation/replayLogs';
-
-if (Platform.OS === 'android') {
-  UIManager.setLayoutAnimationEnabledExperimental?.(true);
-}
+import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
+import Animated, { interpolate, useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
+import { router } from 'expo-router';
+import { confirmAction, showMessage } from '@/lib/dialogs';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -75,6 +73,11 @@ function valueDelta(log: TurnLogEntry): string {
   if (log.outcome === 'POINT') return `+${log.value}`;
   if (log.outcome === 'RACE') return `-${log.value}`;
   return '0';
+}
+
+function formatOutcome(outcome: Outcome): string {
+  if (outcome === 'NO_POINT') return 'NO POINT';
+  return outcome;
 }
 
 function outcomeColor(outcome: Outcome, c: C): string {
@@ -145,6 +148,16 @@ function EditedBadge({ c }: { c: C }) {
   );
 }
 
+// ─── ManualBadge ──────────────────────────────────────────────────────────────
+
+function ManualBadge({ c }: { c: C }) {
+  return (
+    <View style={[st.editTag, { backgroundColor: c.danger + '20', borderColor: c.danger + '44' }]}>
+      <Text style={[st.editTagTxt, { color: c.danger }]}>manual</Text>
+    </View>
+  );
+}
+
 // ─── RoundHeader ──────────────────────────────────────────────────────────────
 
 function RoundHeader({ round, c }: { round: number; c: C }) {
@@ -157,18 +170,43 @@ function RoundHeader({ round, c }: { round: number; c: C }) {
   );
 }
 
+// ─── SwipeAction ─────────────────────────────────────────────────────────────
+
+interface SwipeActionProps {
+  progress: SharedValue<number>;
+  hiddenOffset: number;
+  color: string;
+  icon: React.ComponentProps<typeof MaterialIcons>['name'];
+  label: string;
+  onPress: () => void;
+}
+
+function SwipeAction({ progress, hiddenOffset, color, icon, label, onPress }: SwipeActionProps) {
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: interpolate(progress.value, [0, 1], [hiddenOffset, 0], 'clamp') }],
+  }));
+  return (
+    <Animated.View style={[st.swipeWrap, animStyle]}>
+      <Pressable style={[st.swipeBtn, { backgroundColor: color }]} onPress={onPress}>
+        <MaterialIcons name={icon} size={18} color="#fff" />
+        <Text style={st.swipeTxt}>{label}</Text>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
 // ─── LogRow ───────────────────────────────────────────────────────────────────
 
 interface LogRowProps {
   log: IndexedLog;
   c: C;
-  openRef: React.MutableRefObject<Swipeable | null>;
+  openRef: React.MutableRefObject<SwipeableMethods | null>;
   onEdit: (l: IndexedLog) => void;
   onDelete: (l: IndexedLog) => void;
 }
 
 const LogRow = React.memo(function LogRow({ log, c, openRef, onEdit, onDelete }: LogRowProps) {
-  const ref = useRef<Swipeable>(null);
+  const ref = useRef<SwipeableMethods>(null);
   const color = outcomeColor(log.outcome, c);
   const delta = valueDelta(log);
   const deltaColor =
@@ -179,55 +217,53 @@ const LogRow = React.memo(function LogRow({ log, c, openRef, onEdit, onDelete }:
     openRef.current = ref.current;
   }, [openRef]);
 
+  // Long-press → delete confirmation. Close any swiped-open row first.
+  const handleLongPress = useCallback(() => {
+    try {
+      openRef.current?.close();
+    } catch {
+      // row already unmounted
+    }
+    openRef.current = null;
+    if (Platform.OS !== 'web') {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => { });
+    }
+    onDelete(log);
+  }, [openRef, onDelete, log]);
+
   // Swipe RIGHT → reveals Edit (left action)
   const renderLeft = useCallback(
-    (prog: Animated.AnimatedInterpolation<number>) => {
-      const trans = prog.interpolate({
-        inputRange: [0, 1],
-        outputRange: [-68, 0],
-        extrapolate: 'clamp',
-      });
-      return (
-        <Animated.View style={[st.swipeWrap, { transform: [{ translateX: trans }] }]}>
-          <Pressable
-            style={[st.swipeBtn, { backgroundColor: c.warning }]}
-            onPress={() => {
-              ref.current?.close();
-              onEdit(log);
-            }}
-          >
-            <MaterialIcons name="edit" size={18} color="#fff" />
-            <Text style={st.swipeTxt}>Edit</Text>
-          </Pressable>
-        </Animated.View>
-      );
-    },
+    (prog: SharedValue<number>) => (
+      <SwipeAction
+        progress={prog}
+        hiddenOffset={-68}
+        color={c.warning}
+        icon="edit"
+        label="Edit"
+        onPress={() => {
+          ref.current?.close();
+          onEdit(log);
+        }}
+      />
+    ),
     [c.warning, log, onEdit],
   );
 
   // Swipe LEFT → reveals Delete (right action)
   const renderRight = useCallback(
-    (prog: Animated.AnimatedInterpolation<number>) => {
-      const trans = prog.interpolate({
-        inputRange: [0, 1],
-        outputRange: [68, 0],
-        extrapolate: 'clamp',
-      });
-      return (
-        <Animated.View style={[st.swipeWrap, { transform: [{ translateX: trans }] }]}>
-          <Pressable
-            style={[st.swipeBtn, { backgroundColor: c.danger }]}
-            onPress={() => {
-              ref.current?.close();
-              onDelete(log);
-            }}
-          >
-            <MaterialIcons name="delete" size={18} color="#fff" />
-            <Text style={st.swipeTxt}>Delete</Text>
-          </Pressable>
-        </Animated.View>
-      );
-    },
+    (prog: SharedValue<number>) => (
+      <SwipeAction
+        progress={prog}
+        hiddenOffset={68}
+        color={c.danger}
+        icon="delete"
+        label="Delete"
+        onPress={() => {
+          ref.current?.close();
+          onDelete(log);
+        }}
+      />
+    ),
     [c.danger, log, onDelete],
   );
 
@@ -243,7 +279,18 @@ const LogRow = React.memo(function LogRow({ log, c, openRef, onEdit, onDelete }:
       renderRightActions={renderRight}
       onSwipeableOpen={handleOpen}
     >
-      <View style={[st.row, { backgroundColor: c.cardBg, borderBottomColor: c.border }]}>
+      {/* Long-press opens the delete confirmation (swipe left/right still works too). */}
+      <Pressable
+        onLongPress={handleLongPress}
+        delayLongPress={450}
+        accessibilityRole="button"
+        accessibilityLabel={`Turn ${log.turnIndex}, ${log.playerName}`}
+        accessibilityHint="Long press to delete this entry"
+        style={({ pressed }) => [
+          st.row,
+          { backgroundColor: pressed ? c.subtle : c.cardBg, borderBottomColor: c.border },
+        ]}
+      >
         <View style={[st.accent, { backgroundColor: color }]} />
         <View style={st.rowBody}>
           {/* Turn number + timestamp */}
@@ -258,7 +305,7 @@ const LogRow = React.memo(function LogRow({ log, c, openRef, onEdit, onDelete }:
               {log.playerName}
             </Text>
             <View style={st.rowRight}>
-              <Text style={[st.outcomeLbl, { color }]}>{log.outcome}</Text>
+              <Text style={[st.outcomeLbl, { color }]}>{formatOutcome(log.outcome)}</Text>
               <Text style={[st.delta, { color: deltaColor }]}>{delta}</Text>
             </View>
           </View>
@@ -275,6 +322,7 @@ const LogRow = React.memo(function LogRow({ log, c, openRef, onEdit, onDelete }:
                 <Text style={[st.ballVal, { color: c.text }]}>{log.resolvedBall}</Text>
               </View>
               {log.wasEdited && <EditedBadge c={c} />}
+              {log.manualOverride && <ManualBadge c={c} />}
             </View>
           )}
           {log.outcome === 'NEXT' && log.wasEdited && (
@@ -283,7 +331,7 @@ const LogRow = React.memo(function LogRow({ log, c, openRef, onEdit, onDelete }:
             </View>
           )}
         </View>
-      </View>
+      </Pressable>
     </Swipeable>
   );
 });
@@ -301,10 +349,11 @@ function DeleteModal({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const overlayPad = useSafeOverlayPadding(20);
   if (!log) return null;
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onCancel}>
-      <View style={st.overlay}>
+    <SafeModal visible transparent animationType="fade" onRequestClose={onCancel}>
+      <View style={[st.overlay, overlayPad]}>
         <View style={[st.delBox, { backgroundColor: c.cardBg }]}>
           <MaterialIcons name="delete-forever" size={32} color={c.danger} />
           <Text style={[st.modalTitle, { color: c.text }]}>Delete Turn {log.turnIndex}?</Text>
@@ -324,7 +373,7 @@ function DeleteModal({
           </View>
         </View>
       </View>
-    </Modal>
+    </SafeModal>
   );
 }
 
@@ -352,22 +401,21 @@ function EditModal({
   ) => void;
   onCancel: () => void;
 }) {
-  const [selOutcome, setSelOutcome] = useState<Outcome>('POINT');
-  const [selBall, setSelBall] = useState(1);
-  const [avail, setAvail] = useState<number[]>([]);
+  const overlayPad = useSafeOverlayPadding(20);
+  // Seeded from the entry being edited; the parent remounts this per entry (key).
+  const [selOutcome, setSelOutcome] = useState<Outcome>(log?.outcome ?? 'POINT');
+  const [selBall, setSelBall] = useState(log?.resolvedBall ?? setup.startBall);
 
-  useEffect(() => {
-    if (!log) return;
-    setSelOutcome(log.outcome);
-    setSelBall(log.resolvedBall);
+  /** Balls still on the table just before this entry. */
+  const avail = useMemo(() => {
+    if (!log) return [];
     const idx = intents.findIndex((i) => i.id === log.id);
-    const prior = intents.slice(0, idx);
     try {
-      setAvail(replayLogs(setup, prior).remainingBalls);
+      return replayLogs(setup, intents.slice(0, idx)).remainingBalls;
     } catch {
       const all: number[] = [];
       for (let b = setup.startBall; b <= setup.endBall; b++) all.push(b);
-      setAvail(all);
+      return all;
     }
   }, [log, intents, setup]);
 
@@ -385,8 +433,8 @@ function EditModal({
   };
 
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onCancel}>
-      <View style={st.overlay}>
+    <SafeModal visible transparent animationType="slide" onRequestClose={onCancel}>
+      <View style={[st.overlay, overlayPad]}>
         <View style={[st.editBox, { backgroundColor: c.cardBg }]}>
           {/* Header */}
           <View style={[st.editHead, { borderBottomColor: c.border }]}>
@@ -542,17 +590,18 @@ function EditModal({
           </View>
         </View>
       </View>
-    </Modal>
+    </SafeModal>
   );
 }
 
 // ─── LogsScreen ───────────────────────────────────────────────────────────────
 
 export default function LogsScreen() {
-  const { match, setup, intents, deleteLog, editLog } = useGame();
-  const insets = useSafeAreaInsets();
-  const pad =
-    (Platform.OS === 'ios' ? TAB_BAR_BASE_HEIGHT + insets.bottom : insets.bottom) + 16;
+  const { match, setup, intents, deleteLog, editLog, matchId, isConcluded, reopenMatch } = useGame();
+  const { deleteMatch } = useHistory();
+  const isFinished = !!match?.isGameOver;
+  const tabBarOverlap = useTabBarOverlap();
+  const pad = tabBarOverlap + 16;
 
   const bg = useThemeColor({}, 'background');
   const text = useThemeColor({}, 'text');
@@ -572,44 +621,130 @@ export default function LogsScreen() {
   );
 
   const listRef = useRef<FlatList>(null);
-  const openSwipeRef = useRef<Swipeable | null>(null);
+  const openSwipeRef = useRef<SwipeableMethods | null>(null);
   const prevCount = useRef(0);
 
   const [deleteTarget, setDeleteTarget] = useState<IndexedLog | null>(null);
   const [editTarget, setEditTarget] = useState<IndexedLog | null>(null);
 
-  const logs = match?.logs ?? [];
   const playerCount = setup?.players.length ?? 0;
 
-  const items = useMemo(
-    () => buildListItems(logs, playerCount),
-    [logs, playerCount],
+  const visibleLogs = useMemo(
+    () => (match?.logs ?? []).filter((l) => l.outcome !== 'NEXT'),
+    [match?.logs],
   );
 
-  // Auto-scroll to top when a new entry is added
+  const items = useMemo(
+    () => buildListItems(visibleLogs, playerCount),
+    [visibleLogs, playerCount],
+  );
+
+  // Clear stale swipeable ref and reset scroll counter when a new match starts.
+  // setup changes on START_MATCH, NEXT_MATCH, and RESET_MATCH — any of which
+  // unmounts the current LogRow components, making openSwipeRef.current stale.
   useEffect(() => {
-    if (logs.length > prevCount.current && logs.length > 0) {
+    openSwipeRef.current = null;
+    prevCount.current = 0;
+  }, [setup]);
+
+  // Auto-scroll to top when a new visible entry is added
+  useEffect(() => {
+    if (visibleLogs.length > prevCount.current && visibleLogs.length > 0) {
       listRef.current?.scrollToOffset({ offset: 0, animated: true });
     }
-    prevCount.current = logs.length;
-  }, [logs.length]);
+    prevCount.current = visibleLogs.length;
+  }, [visibleLogs.length]);
 
-  const handleEdit = useCallback((l: IndexedLog) => setEditTarget(l), []);
-  const handleDelete = useCallback((l: IndexedLog) => setDeleteTarget(l), []);
+  // A confirmed game is locked: it must be reopened before entries can change.
+  const showLockedNotice = useCallback(() => {
+    try {
+      openSwipeRef.current?.close();
+    } catch {
+      // row already unmounted
+    }
+    const msg = 'This result is confirmed and saved to History. Tap "Reopen game" at the top to correct it.';
+    showMessage('Game confirmed', msg);
+  }, []);
+  const handleEdit = useCallback(
+    (l: IndexedLog) => (isConcluded ? showLockedNotice() : setEditTarget(l)),
+    [isConcluded, showLockedNotice],
+  );
+  const handleDelete = useCallback(
+    (l: IndexedLog) => (isConcluded ? showLockedNotice() : setDeleteTarget(l)),
+    [isConcluded, showLockedNotice],
+  );
+
+  // A confirmed game is read-only: close any swiped-open row when it gets locked.
+  useEffect(() => {
+    if (isConcluded) {
+      try {
+        openSwipeRef.current?.close();
+      } catch {
+        // row already unmounted
+      }
+      openSwipeRef.current = null;
+    }
+  }, [isConcluded]);
+
+  const goToGame = useCallback(() => router.navigate('/'), []);
+
+  /** Undo the confirmation: take the game out of History and return to it for corrections. */
+  const performReopen = useCallback(() => {
+    if (matchId) {
+      deleteMatch(matchId); // removes it from History + player stats, locally and on Supabase
+    }
+    reopenMatch();
+    router.navigate('/');
+  }, [matchId, deleteMatch, reopenMatch]);
+
+  const handleReopen = useCallback(() => {
+    const title = 'Reopen this game?';
+    const msg =
+      'The game is removed from History until you confirm the result again. ' +
+      'You can then undo or edit entries and keep playing if needed.';
+    void confirmAction({ title, message: msg, confirmText: 'Reopen game' }).then((ok) => {
+      if (ok) performReopen();
+    });
+  }, [performReopen]);
+
+  /** Forget the swiped-open row: it may be about to unmount. */
+  const resetOpenSwipe = useCallback(() => {
+    try {
+      openSwipeRef.current?.close();
+    } catch {
+      // row already unmounted
+    }
+    openSwipeRef.current = null;
+  }, []);
 
   const confirmDelete = useCallback(() => {
-    if (!deleteTarget) return;
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    deleteLog(deleteTarget.id);
+    const target = deleteTarget;
+    // Close the dialog first; the list must not change while the modal is closing.
     setDeleteTarget(null);
-  }, [deleteTarget, deleteLog]);
+    if (!target || !setup) return;
+    resetOpenSwipe();
+
+    // Explain instead of silently ignoring a delete the match rules reject.
+    const remaining = intents.filter((i) => i.id !== target.id);
+    if (!validateIntentLog(setup, remaining)) {
+      const msg = 'This entry cannot be deleted because later entries depend on it. Edit it instead.';
+      showMessage('Cannot delete entry', msg);
+      return;
+    }
+
+    // Apply after the dialog has started closing. No LayoutAnimation here: on
+    // Android's New Architecture it can freeze the UI when combined with a
+    // closing modal and a list removing a row.
+    requestAnimationFrame(() => deleteLog(target.id));
+  }, [deleteTarget, setup, intents, resetOpenSwipe, deleteLog]);
 
   const confirmEdit = useCallback(
     (id: string, patch: Partial<Pick<IntentLogEntry, 'outcome' | 'resolvedBall' | 'value'>>) => {
-      editLog(id, patch);
       setEditTarget(null);
+      resetOpenSwipe();
+      requestAnimationFrame(() => editLog(id, patch));
     },
-    [editLog],
+    [editLog, resetOpenSwipe],
   );
 
   const renderItem = useCallback(
@@ -634,7 +769,10 @@ export default function LogsScreen() {
     return (
       <SafeScreen edges={['top']}>
         <View style={st.header}>
-          <Text style={[st.title, { color: c.text }]}>Match Logs</Text>
+          <View style={st.titleRow}>
+            <Text style={[st.title, { color: c.text }]}>Match Logs</Text>
+            <HamburgerButton />
+          </View>
         </View>
         <View style={st.empty}>
           <MaterialIcons name="description" size={52} color={c.muted} />
@@ -650,13 +788,50 @@ export default function LogsScreen() {
   return (
     <SafeScreen edges={['top']}>
       <View style={st.header}>
-        <Text style={[st.title, { color: c.text }]}>Match Logs</Text>
-        <Text style={[st.subtitle, { color: c.muted }]}>
-          {logs.length} {logs.length === 1 ? 'action' : 'actions'}
-        </Text>
+        <View style={st.titleRow}>
+          <View>
+            <Text style={[st.title, { color: c.text }]}>Match Logs</Text>
+            <Text style={[st.subtitle, { color: c.muted }]}>
+              {visibleLogs.length} {visibleLogs.length === 1 ? 'action' : 'actions'}
+              {visibleLogs.length > 0 && !isConcluded ? '  ·  Long-press an entry to delete' : ''}
+            </Text>
+          </View>
+          <HamburgerButton />
+        </View>
+
+        {isFinished && (
+          <View
+            style={[
+              st.statusBanner,
+              {
+                backgroundColor: (isConcluded ? c.success : c.warning) + '18',
+                borderColor: (isConcluded ? c.success : c.warning) + '55',
+              },
+            ]}
+          >
+            <MaterialIcons
+              name={isConcluded ? 'verified' : 'fact-check'}
+              size={20}
+              color={isConcluded ? c.success : c.warning}
+            />
+            <Text style={[st.statusText, { color: c.text }]}>
+              {isConcluded
+                ? 'Result confirmed and saved to History. Reopen the game to correct an entry.'
+                : 'Game finished but not confirmed yet. Swipe an entry to edit or delete it (or long-press to delete), then go back to confirm the winner.'}
+            </Text>
+            <Pressable
+              onPress={isConcluded ? handleReopen : goToGame}
+              style={[st.statusBtn, { backgroundColor: isConcluded ? c.warning : c.success }]}
+              accessibilityRole="button"
+            >
+              <MaterialIcons name={isConcluded ? 'lock-open' : 'sports-esports'} size={16} color="#fff" />
+              <Text style={st.statusBtnText}>{isConcluded ? 'Reopen game' : 'Back to game'}</Text>
+            </Pressable>
+          </View>
+        )}
       </View>
 
-      {logs.length === 0 ? (
+      {visibleLogs.length === 0 ? (
         <View style={st.empty}>
           <MaterialIcons name="hourglass-empty" size={52} color={c.muted} />
           <Text style={[st.emptyTitle, { color: c.muted }]}>Waiting for first break…</Text>
@@ -674,7 +849,6 @@ export default function LogsScreen() {
           initialNumToRender={20}
           maxToRenderPerBatch={20}
           windowSize={10}
-          removeClippedSubviews={Platform.OS === 'android'}
         />
       )}
 
@@ -687,6 +861,7 @@ export default function LogsScreen() {
 
       {editTarget && setup && match && (
         <EditModal
+          key={editTarget.id}
           log={editTarget}
           c={c}
           setup={setup}
@@ -708,6 +883,28 @@ const st = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 8,
   },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  statusBanner: {
+    marginTop: 12,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    gap: 10,
+  },
+  statusText: { fontSize: 13, fontWeight: '600', lineHeight: 18 },
+  statusBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: 10,
+    paddingVertical: 10,
+  },
+  statusBtnText: { color: '#fff', fontSize: 13, fontWeight: '800' },
   title: {
     fontSize: 20,
     fontWeight: '900',

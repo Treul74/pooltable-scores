@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useMemo, useCallback } from 'react';
 import {
   StyleSheet,
   View,
@@ -6,19 +6,20 @@ import {
   FlatList,
   TouchableOpacity,
   Animated,
-  LayoutAnimation,
   Platform,
-  UIManager,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAnimatedValue } from '@/hooks/useAnimatedValue';
 import { useGame } from '@/contexts/GameContext';
 import { useHistory } from '@/contexts/HistoryContext';
+import { playerKey } from '@/engine/history';
+import { getSortedStandings } from '@/engine/numericalRotation/replayLogs';
+import { useTabBarOverlap } from '@/hooks/useTabBarOverlap';
 import { useThemeColor } from '@/hooks/useThemeColor';
 import { SafeScreen } from '@/components/SafeScreen';
-import { TAB_BAR_BASE_HEIGHT } from '@/app/(tabs)/_layout';
 import { BallChip } from '@/components/pool/BallChip';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import type { Player } from '@/engine/numericalRotation/types';
+import { HamburgerButton } from '@/components/navigation/AppSideMenu';
 
 type PlayerStats = {
   id: string;
@@ -28,9 +29,6 @@ type PlayerStats = {
   gamesPlayed: number;
 };
 
-if (Platform.OS === 'android') {
-  UIManager.setLayoutAnimationEnabledExperimental?.(true);
-}
 
 type Mode = 'match' | 'global';
 
@@ -45,17 +43,15 @@ const TAB_W = 100;
 export default function RankingScreen() {
   const { match } = useGame();
   const { matches } = useHistory();
-  const insets = useSafeAreaInsets();
-  const listBottomPadding = (Platform.OS === 'ios' ? TAB_BAR_BASE_HEIGHT + insets.bottom : insets.bottom) + 16;
+  const listBottomPadding = useTabBarOverlap() + 16;
 
   const [mode, setMode] = useState<Mode>('match');
   const [expandedPlayerId, setExpandedPlayerId] = useState<string | null>(null);
 
-  const fadeAnim = useRef(new Animated.Value(1)).current;
-  const pillAnim = useRef(new Animated.Value(0)).current;
+  const fadeAnim = useAnimatedValue(1);
+  const pillAnim = useAnimatedValue(0);
 
   // ─── Theme ───────────────────────────────────────────────────────────────
-  const bg = useThemeColor({}, 'background');
   const text = useThemeColor({}, 'text');
   const cardBg = useThemeColor({}, 'cardBackground');
   const border = useThemeColor({}, 'cardBorder');
@@ -96,11 +92,7 @@ export default function RankingScreen() {
 
   const sortedPlayers = useMemo<Player[]>(() => {
     if (!match) return [];
-    return [...match.players].sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      if (a.racesCommitted !== b.racesCommitted) return a.racesCommitted - b.racesCommitted;
-      return a.originalIndex - b.originalIndex;
-    });
+    return getSortedStandings(match.players);
   }, [match]);
 
   const scoredBallsByPlayer = useMemo(() => {
@@ -125,12 +117,23 @@ export default function RankingScreen() {
     return map;
   }, [match]);
 
+  const noPointBallsByPlayer = useMemo(() => {
+    const map = new Map<string, number[]>();
+    if (!match) return map;
+    for (const log of match.logs) {
+      if (log.outcome === 'NO_POINT') {
+        map.set(log.playerId, [...(map.get(log.playerId) ?? []), log.resolvedBall]);
+      }
+    }
+    return map;
+  }, [match]);
+
   // ─── Global derived values ────────────────────────────────────────────────
   const globalStats = useMemo<PlayerStats[]>(() => {
     const map = new Map<string, PlayerStats>();
     for (const m of matches) {
       for (const s of m.finalStandings) {
-        const key = s.name.trim().toLowerCase();
+        const key = playerKey(s.name);
         if (!map.has(key)) {
           map.set(key, { id: key, name: s.name, totalWins: 0, totalPoints: 0, gamesPlayed: 0 });
         }
@@ -157,11 +160,11 @@ export default function RankingScreen() {
     const sorted = [...matches].sort((a, b) => b.timestamp - a.timestamp);
     for (const stats of globalStats) {
       const participated = sorted.filter((m) =>
-        m.finalStandings.some((p) => p.name.trim().toLowerCase() === stats.id)
+        m.finalStandings.some((p) => playerKey(p.name) === stats.id)
       );
       let streak = 0;
       for (const m of participated) {
-        const entry = m.finalStandings.find((p) => p.name.trim().toLowerCase() === stats.id);
+        const entry = m.finalStandings.find((p) => playerKey(p.name) === stats.id);
         if (entry?.finalRank === 1) streak++;
         else break;
       }
@@ -172,7 +175,7 @@ export default function RankingScreen() {
 
   // ─── Accordion toggle ─────────────────────────────────────────────────────
   const toggleExpand = useCallback((playerId: string) => {
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    // No LayoutAnimation: it is experimental on the New Architecture and can freeze Android.
     setExpandedPlayerId((prev) => (prev === playerId ? null : playerId));
   }, []);
 
@@ -188,6 +191,7 @@ export default function RankingScreen() {
       const isExpanded = expandedPlayerId === player.id;
       const scored = scoredBallsByPlayer.get(player.id) ?? [];
       const raced = raceBallsByPlayer.get(player.id) ?? [];
+      const noPnt = noPointBallsByPlayer.get(player.id) ?? [];
       const rankLabel = String(index + 1).padStart(2, ' ');
 
       return (
@@ -271,7 +275,17 @@ export default function RankingScreen() {
                   </View>
                 </View>
               )}
-              {scored.length === 0 && raced.length === 0 && (
+              {noPnt.length > 0 && (
+                <View style={styles.breakdownSection}>
+                  <Text style={[styles.breakdownLabel, { color: danger }]}>No Point</Text>
+                  <View style={styles.ballRow}>
+                    {noPnt.map((ball, i) => (
+                      <BallChip key={`np-${i}-${ball}`} number={ball} noPoint size="small" />
+                    ))}
+                  </View>
+                </View>
+              )}
+              {scored.length === 0 && raced.length === 0 && noPnt.length === 0 && (
                 <Text style={[styles.noActivity, { color: muted }]}>No activity yet</Text>
               )}
             </View>
@@ -283,6 +297,7 @@ export default function RankingScreen() {
       expandedPlayerId,
       scoredBallsByPlayer,
       raceBallsByPlayer,
+      noPointBallsByPlayer,
       cardBg,
       border,
       muted,
@@ -370,7 +385,10 @@ export default function RankingScreen() {
     <SafeScreen edges={['top']}>
       {/* Header */}
       <View style={[styles.header, { borderBottomColor: border }]}>
-        <Text style={[styles.title, { color: text }]}>Rankings</Text>
+        <View style={styles.titleRow}>
+          <Text style={[styles.title, { color: text }]}>Rankings</Text>
+          <HamburgerButton />
+        </View>
 
         {/* Segmented control */}
         <View
@@ -484,6 +502,11 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 12,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   title: {
     fontSize: 20,

@@ -1,0 +1,65 @@
+# Files EAS Build does NOT upload.
+# When this file exists, EAS uses it INSTEAD of .gitignore, so the .gitignore
+# rules are repeated below. Same syntax as .gitignore.
+# Docs: https://docs.expo.dev/build-reference/easignore/
+# Check what gets uploaded (no build is started):
+#   npx eas-cli build:inspect --platform android --stage archive --output ../eas-archive --profile preview
+
+# ── From .gitignore ───────────────────────────────────────────────────────────
+# Dependencies (EAS installs them on the build server)
+node_modules/
+
+# Local env files: EAS Build uses the EAS environment variables instead
+.env
+.env.*
+.env*.local
+!.env.example
+!.env.template
+
+# Expo caches and web builds
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# ── Not needed to build the app ───────────────────────────────────────────────
+# Local Java (JDK) for building Android on this PC: ~490 MB. EAS has its own.
+tools/
+
+# Native folders: none are committed; EAS generates them with Prebuild
+/android
+/ios
+
+# Editor, assistant and OS files
+.vscode/
+_vscode/
+.idea/
+.claude/
+.DS_Store
+Thumbs.db
+
+# Database scripts (run in Supabase, not part of the app)
+supabase/
+
+# Docs, tests and assistant notes (not part of the app)
+docs/
+**/__tests__/
+CLAUDE.md
+claude.md
+project structure.md
+user guide.md
+implementation.md
+
+# Logs, coverage and temporary files
+*.log
+coverage/
+*.tmp
+
+# Signing keys and certificates: EAS manages credentials on its servers
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.pem

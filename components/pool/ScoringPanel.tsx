@@ -1,24 +1,22 @@
 import React from 'react';
-import { StyleSheet, View, Platform } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { StyleSheet, View } from 'react-native';
 import { useThemeColor } from '@/hooks/useThemeColor';
-import { TAB_BAR_BASE_HEIGHT } from '@/app/(tabs)/_layout';
+import { useTabBarOverlap } from '@/hooks/useTabBarOverlap';
 import { ScoreButton } from './ScoreButton';
 
 interface ScoringPanelProps {
   onPoint: () => void;
   onRace: () => void;
   onNoPoint: () => void;
-  onNext: () => void;
   onUndo: () => void;
   disabled?: boolean;
   canUndo?: boolean;
 }
 
-export function ScoringPanel({ onPoint, onRace, onNoPoint, onNext, onUndo, disabled, canUndo }: ScoringPanelProps) {
+export function ScoringPanel({ onPoint, onRace, onNoPoint, onUndo, disabled, canUndo }: ScoringPanelProps) {
   const backgroundColor = useThemeColor({}, 'background');
-  const insets = useSafeAreaInsets();
-  const bottomPadding = (Platform.OS === 'ios' ? TAB_BAR_BASE_HEIGHT + insets.bottom : insets.bottom) + 8;
+  // Clear of the iOS floating tab bar; on Android the tab bar already sits below.
+  const bottomPadding = useTabBarOverlap() + 8;
 
   return (
     <View style={[styles.container, { backgroundColor, paddingBottom: bottomPadding }]}>
@@ -27,7 +25,6 @@ export function ScoringPanel({ onPoint, onRace, onNoPoint, onNext, onUndo, disab
         <ScoreButton label="Race" icon="flag" onPress={onRace} disabled={disabled} variant="warning" compact />
         <ScoreButton label="No Point" icon="close" onPress={onNoPoint} disabled={disabled} variant="secondary" compact />
         <ScoreButton label="Point" icon="check" onPress={onPoint} disabled={disabled} variant="primary" compact />
-        <ScoreButton label="Next" icon="arrow-forward" onPress={onNext} disabled={disabled} variant="accent" compact />
       </View>
     </View>
   );

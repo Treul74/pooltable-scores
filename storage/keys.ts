@@ -1,0 +1,10 @@
+export const STORAGE_KEYS = {
+  ACTIVE_MATCH: 'ACTIVE_MATCH',
+  MATCH_ARCHIVE: 'MATCH_ARCHIVE',
+  PLAYER_PROFILES: 'PLAYER_PROFILES',
+  APP_META: 'APP_META',
+  USER_PROFILE: 'USER_PROFILE',
+} as const;
+
+export type StorageKey = typeof STORAGE_KEYS[keyof typeof STORAGE_KEYS];
+

@@ -1,23 +1,54 @@
 import React, { useMemo } from 'react';
-import { StyleSheet, View, Text, TouchableOpacity, Modal } from 'react-native';
+import { StyleSheet, View, Text, TouchableOpacity, ScrollView } from 'react-native';
+import { SafeModal, useSafeOverlayPadding } from '@/components/SafeModal';
 import { useThemeColor } from '@/hooks/useThemeColor';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Player } from '@/contexts/GameContext';
+import type { Player, TurnLogEntry } from '@/contexts/GameContext';
 
 interface EndGameOverlayProps {
   visible: boolean;
   players: Player[];
   winnerId: string | null;
+  /**
+   * false: the game just reached its end and the result still needs confirming
+   * (Confirm / Undo / Review). true: the result is confirmed and saved to History.
+   */
+  isConfirmed: boolean;
+  /** The entry that ended the game, shown so the user can check it. */
+  lastLog?: TurnLogEntry | null;
+  onConfirm: () => void;
+  onUndoLast: () => void;
   onNextMatch: () => void;
   onNewMatch: () => void;
   onViewLogs: () => void;
 }
 
-export function EndGameOverlay({ visible, players, winnerId, onNextMatch, onNewMatch, onViewLogs }: EndGameOverlayProps) {
+function describeEntry(log: TurnLogEntry): string {
+  const outcome =
+    log.outcome === 'NO_POINT' ? 'No point' : log.outcome === 'POINT' ? 'Point' : log.outcome === 'RACE' ? 'Race' : 'Next';
+  return log.outcome === 'NEXT'
+    ? `${log.playerName}: ${outcome}`
+    : `${log.playerName}: ${outcome} on ball ${log.resolvedBall}`;
+}
+
+export function EndGameOverlay({
+  visible,
+  players,
+  winnerId,
+  isConfirmed,
+  lastLog,
+  onConfirm,
+  onUndoLast,
+  onNextMatch,
+  onNewMatch,
+  onViewLogs,
+}: EndGameOverlayProps) {
   const cardBackground = useThemeColor({}, 'cardBackground');
   const textColor = useThemeColor({}, 'text');
   const primaryColor = useThemeColor({}, 'primary');
   const mutedColor = useThemeColor({}, 'neutral500');
+  const warningColor = useThemeColor({}, 'warning');
+  const overlayPad = useSafeOverlayPadding(24);
 
   const sortedPlayers = useMemo(() => {
     return [...players].sort((a, b) => {
@@ -30,50 +61,106 @@ export function EndGameOverlay({ visible, players, winnerId, onNextMatch, onNewM
   const winner = sortedPlayers.find((p) => p.id === winnerId) ?? sortedPlayers[0];
 
   return (
-    <Modal visible={visible} animationType="fade" transparent>
-      <View style={[styles.overlay, { backgroundColor: 'rgba(0,0,0,0.8)' }]}>
-        <View style={[styles.content, { backgroundColor: cardBackground }]}>
-          <View style={styles.trophy}>
-            <MaterialIcons name="emoji-events" size={64} color={primaryColor} />
-          </View>
+    <SafeModal visible={visible} animationType="fade" transparent>
+      <View style={[styles.overlay, overlayPad, { backgroundColor: 'rgba(0,0,0,0.8)' }]}>
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={[styles.content, { backgroundColor: cardBackground }]}>
+            <View style={styles.trophy}>
+              <MaterialIcons
+                name={isConfirmed ? 'emoji-events' : 'fact-check'}
+                size={isConfirmed ? 64 : 56}
+                color={isConfirmed ? primaryColor : warningColor}
+              />
+            </View>
 
-          <Text style={[styles.title, { color: textColor }]}>Game Complete!</Text>
-          <Text style={[styles.winnerText, { color: primaryColor }]}>{winner?.name} Wins!</Text>
+            <Text style={[styles.title, { color: textColor }]}>
+              {isConfirmed ? 'Game Complete!' : 'Confirm Result'}
+            </Text>
+            <Text style={[styles.winnerText, { color: isConfirmed ? primaryColor : textColor }]}>
+              {isConfirmed ? `${winner?.name} Wins!` : `${winner?.name} wins?`}
+            </Text>
 
-          <View style={styles.standings}>
-            <Text style={[styles.standingsTitle, { color: mutedColor }]}>Final Standings</Text>
-            {sortedPlayers.map((player, index) => (
-              <View key={player.name} style={[styles.standingRow, { borderBottomColor: mutedColor }]}>
-                <Text style={[styles.rank, { color: mutedColor }]}>#{index + 1}</Text>
-                <Text style={[styles.playerName, { color: textColor }]}>{player.name}</Text>
-                <Text style={[styles.score, { color: textColor }]}>{player.score}</Text>
+            {!isConfirmed && (
+              <View style={[styles.checkBox, { borderColor: warningColor + '55', backgroundColor: warningColor + '14' }]}>
+                <Text style={[styles.checkText, { color: textColor }]}>
+                  Check the final entry before the game is saved to History.
+                </Text>
+                {lastLog && (
+                  <Text style={[styles.lastEntry, { color: textColor }]}>Last entry: {describeEntry(lastLog)}</Text>
+                )}
               </View>
-            ))}
-          </View>
+            )}
 
-          <View style={styles.actions}>
-            <TouchableOpacity
-              onPress={onNextMatch}
-              style={[styles.button, styles.primaryButton, { backgroundColor: primaryColor }]}
-            >
-              <Text style={styles.primaryButtonText}>Next Match</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={onNewMatch}
-              style={[styles.button, styles.secondaryButton, { borderColor: primaryColor }]}
-            >
-              <Text style={[styles.secondaryButtonText, { color: primaryColor }]}>New Match</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={onViewLogs}
-              style={[styles.button, styles.secondaryButton, { borderColor: primaryColor }]}
-            >
-              <Text style={[styles.secondaryButtonText, { color: primaryColor }]}>View Logs</Text>
-            </TouchableOpacity>
+            <View style={styles.standings}>
+              <Text style={[styles.standingsTitle, { color: mutedColor }]}>
+                {isConfirmed ? 'Final Standings' : 'Standings'}
+              </Text>
+              {sortedPlayers.map((player, index) => (
+                <View key={player.id} style={[styles.standingRow, { borderBottomColor: mutedColor }]}>
+                  <Text style={[styles.rank, { color: mutedColor }]}>#{index + 1}</Text>
+                  <Text style={[styles.playerName, { color: textColor }]}>{player.name}</Text>
+                  <Text style={[styles.score, { color: textColor }]}>{player.score}</Text>
+                </View>
+              ))}
+            </View>
+
+            {isConfirmed ? (
+              <View style={styles.actions}>
+                <TouchableOpacity
+                  onPress={onNextMatch}
+                  accessibilityRole="button"
+                  style={[styles.button, styles.primaryButton, { backgroundColor: primaryColor }]}
+                >
+                  <Text style={styles.primaryButtonText}>Next Match</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={onNewMatch}
+                  accessibilityRole="button"
+                  style={[styles.button, styles.secondaryButton, { borderColor: primaryColor }]}
+                >
+                  <Text style={[styles.secondaryButtonText, { color: primaryColor }]}>New Match</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={onViewLogs}
+                  accessibilityRole="button"
+                  style={[styles.button, styles.secondaryButton, { borderColor: primaryColor }]}
+                >
+                  <Text style={[styles.secondaryButtonText, { color: primaryColor }]}>View Logs</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View style={styles.actions}>
+                <TouchableOpacity
+                  onPress={onConfirm}
+                  accessibilityRole="button"
+                  style={[styles.button, styles.primaryButton, { backgroundColor: primaryColor }]}
+                >
+                  <Text style={styles.primaryButtonText}>Confirm Winner</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={onUndoLast}
+                  accessibilityRole="button"
+                  style={[styles.button, styles.secondaryButton, { borderColor: warningColor }]}
+                >
+                  <Text style={[styles.secondaryButtonText, { color: warningColor }]}>Undo Last Entry</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={onViewLogs}
+                  accessibilityRole="button"
+                  style={[styles.button, styles.secondaryButton, { borderColor: primaryColor }]}
+                >
+                  <Text style={[styles.secondaryButtonText, { color: primaryColor }]}>Review & Edit Logs</Text>
+                </TouchableOpacity>
+              </View>
+            )}
           </View>
-        </View>
+        </ScrollView>
       </View>
-    </Modal>
+    </SafeModal>
   );
 }
 
@@ -84,6 +171,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 24,
   },
+  scroll: { width: '100%', maxWidth: 400 },
+  scrollContent: { flexGrow: 1, justifyContent: 'center', paddingVertical: 12 },
   content: {
     width: '100%',
     maxWidth: 400,
@@ -102,11 +191,22 @@ const styles = StyleSheet.create({
   winnerText: {
     fontSize: 24,
     fontWeight: '700',
-    marginBottom: 32,
+    marginBottom: 20,
+    textAlign: 'center',
   },
+  checkBox: {
+    width: '100%',
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 14,
+    gap: 6,
+    marginBottom: 20,
+  },
+  checkText: { fontSize: 14, fontWeight: '600', lineHeight: 20, textAlign: 'center' },
+  lastEntry: { fontSize: 14, fontWeight: '800', textAlign: 'center' },
   standings: {
     width: '100%',
-    marginBottom: 32,
+    marginBottom: 24,
   },
   standingsTitle: {
     fontSize: 14,

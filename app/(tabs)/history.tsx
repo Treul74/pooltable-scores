@@ -1,9 +1,6 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
-  Alert,
   FlatList,
-  Modal,
-  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,11 +9,17 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import { router } from 'expo-router';
 import { useHistory } from '@/contexts/HistoryContext';
 import type { MatchArchive, PlayerProfile } from '@/contexts/HistoryContext';
+import { SafeModal, useSafeOverlayPadding } from '@/components/SafeModal';
+import { useAppData } from '@/contexts/AppDataContext';
+import { useGame } from '@/contexts/GameContext';
+import { useTabBarOverlap } from '@/hooks/useTabBarOverlap';
 import { useThemeColor } from '@/hooks/useThemeColor';
 import { SafeScreen } from '@/components/SafeScreen';
-import { TAB_BAR_BASE_HEIGHT } from '@/app/(tabs)/_layout';
+import { HamburgerButton } from '@/components/navigation/AppSideMenu';
+import { confirmAction } from '@/lib/dialogs';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -66,14 +69,15 @@ function SettlementModal({ visible, profile, onConfirm, onCancel }: SettlementMo
   const primaryColor = useThemeColor({}, 'primary');
   const warningColor = useThemeColor({}, 'warning');
   const borderColor = useThemeColor({}, 'cardBorder');
+  const overlayPad = useSafeOverlayPadding(32);
 
   if (!profile) return null;
 
   const owed = Math.abs(profile.tokenBalance);
 
   return (
-    <Modal visible={visible} transparent animationType="fade">
-      <View style={styles.modalOverlay}>
+    <SafeModal visible={visible} transparent animationType="fade">
+      <View style={[styles.modalOverlay, overlayPad]}>
         <View style={[styles.modalCard, { backgroundColor: cardBackground, borderColor }]}>
           <View style={styles.modalHeader}>
             <MaterialIcons name="account-balance-wallet" size={28} color={warningColor} />
@@ -106,7 +110,7 @@ function SettlementModal({ visible, profile, onConfirm, onCancel }: SettlementMo
           </TouchableOpacity>
         </View>
       </View>
-    </Modal>
+    </SafeModal>
   );
 }
 
@@ -128,6 +132,7 @@ function MatchDetailModal({
   onDelete,
 }: MatchDetailModalProps) {
   const [showLogs, setShowLogs] = useState(false);
+  const sheetInsets = useSafeAreaInsets();
   const cardBackground = useThemeColor({}, 'cardBackground');
   const background = useThemeColor({}, 'background');
   const textColor = useThemeColor({}, 'text');
@@ -153,22 +158,19 @@ function MatchDetailModal({
       ? match.finalStandings[0].finalScore - match.finalStandings[1].finalScore
       : 0;
 
-  const handleDelete = () => {
-    Alert.alert(
-      'Delete Match',
-      `Delete Match #${matchNumber}? This will permanently remove the match and recalculate all player statistics.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            onDelete(match.matchId);
-            onClose();
-          },
-        },
-      ],
-    );
+  const handleDelete = async () => {
+    const confirmed = await confirmAction({
+      title: 'Delete Match',
+      message: `Delete Match #${matchNumber}? This will permanently remove the match and recalculate all player statistics.`,
+      confirmText: 'Delete',
+      destructive: true,
+    });
+    if (!confirmed) return;
+    // Close the sheet first, then delete once it has gone: removing a visible
+    // modal while an alert is closing can leave an invisible layer that blocks taps (iOS).
+    const id = match.matchId;
+    onClose();
+    setTimeout(() => onDelete(id), 350);
   };
 
   const outcomeLabel: Record<string, string> = {
@@ -186,9 +188,10 @@ function MatchDetailModal({
   };
 
   return (
-    <Modal visible={visible} transparent animationType="slide">
-      <View style={[styles.detailOverlay, { backgroundColor: 'rgba(0,0,0,0.6)' }]}>
-        <View style={[styles.detailSheet, { backgroundColor: background }]}>
+    <SafeModal visible={visible} transparent animationType="slide">
+      <View style={[styles.detailOverlay, { backgroundColor: 'rgba(0,0,0,0.6)', paddingTop: sheetInsets.top + 8 }]}>
+        {/* The sheet's background reaches the screen edge; its content stays above the navigation bar. */}
+        <View style={[styles.detailSheet, { backgroundColor: background, paddingBottom: sheetInsets.bottom }]}>
           {/* Header */}
           <View style={[styles.detailHeader, { borderBottomColor: borderColor }]}>
             <View>
@@ -338,7 +341,96 @@ function MatchDetailModal({
           </ScrollView>
         </View>
       </View>
-    </Modal>
+    </SafeModal>
+  );
+}
+
+// ─── Unfinished Match Card ────────────────────────────────────────────────────
+
+function UnfinishedMatchCard() {
+  const { activeMatch, clearActiveMatch } = useAppData();
+  const { hydrateMatch, resetMatch } = useGame();
+
+  const textColor = useThemeColor({}, 'text');
+  const mutedColor = useThemeColor({}, 'neutral500');
+  const cardBackground = useThemeColor({}, 'cardBackground');
+  const warningColor = useThemeColor({}, 'warning');
+  const dangerColor = useThemeColor({}, 'danger');
+  const neutral100 = useThemeColor({}, 'neutral100');
+
+  // Shows in-progress games and finished games whose result is not confirmed yet.
+  if (!activeMatch) return null;
+
+  const playerNames = activeMatch.players.map((p) => p.name).join(', ');
+  const savedDate = new Date(activeMatch.timestamp).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  const actionCount = activeMatch.logs.length;
+
+  const handleResume = () => {
+    hydrateMatch(activeMatch);
+    router.push('/');
+  };
+
+  const handleDiscard = async () => {
+    const confirmed = await confirmAction({
+      title: 'Discard Match?',
+      message: 'This will permanently remove the unfinished match. This cannot be undone.',
+      confirmText: 'Discard',
+      destructive: true,
+    });
+    if (!confirmed) return;
+    clearActiveMatch();
+    resetMatch({ keepSetup: false });
+  };
+
+  return (
+    <View style={[styles.unfinishedCard, { backgroundColor: cardBackground, borderColor: warningColor + '60' }]}>
+      <View style={styles.unfinishedTop}>
+        <View style={[styles.unfinishedBadge, { backgroundColor: warningColor + '22' }]}>
+          <MaterialIcons name="pending" size={12} color={warningColor} />
+          <Text style={[styles.unfinishedBadgeText, { color: warningColor }]}>{activeMatch.isGameOver ? 'AWAITING CONFIRMATION' : 'IN PROGRESS'}</Text>
+        </View>
+        <Text style={[styles.unfinishedDate, { color: mutedColor }]}>{savedDate}</Text>
+      </View>
+
+      <Text style={[styles.unfinishedPlayers, { color: textColor }]} numberOfLines={1}>
+        {playerNames}
+      </Text>
+
+      <View style={[styles.unfinishedMeta, { backgroundColor: neutral100, borderRadius: 8 }]}>
+        <Text style={[styles.unfinishedMetaText, { color: mutedColor }]}>
+          Balls {activeMatch.ballRange.start}–{activeMatch.ballRange.end}
+        </Text>
+        <View style={[styles.unfinishedDot, { backgroundColor: mutedColor }]} />
+        <Text style={[styles.unfinishedMetaText, { color: mutedColor }]}>
+          {actionCount} {actionCount === 1 ? 'action' : 'actions'}
+        </Text>
+      </View>
+
+      <View style={styles.unfinishedActions}>
+        <TouchableOpacity
+          style={[styles.unfinishedBtn, { backgroundColor: warningColor }]}
+          onPress={handleResume}
+          activeOpacity={0.8}
+        >
+          <MaterialIcons name="play-arrow" size={16} color="#fff" />
+          <Text style={styles.unfinishedBtnText}>Resume</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.unfinishedBtnOutline, { borderColor: dangerColor }]}
+          onPress={handleDiscard}
+          activeOpacity={0.8}
+        >
+          <MaterialIcons name="delete-outline" size={14} color={dangerColor} />
+          <Text style={[styles.unfinishedBtnOutlineText, { color: dangerColor }]}>Discard</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
   );
 }
 
@@ -355,19 +447,18 @@ export default function HistoryScreen() {
     deleteMatch,
   } = useHistory();
 
-  const insets = useSafeAreaInsets();
+  const { activeMatch } = useAppData();
+
   const listBottomPadding =
-    (Platform.OS === 'ios' ? TAB_BAR_BASE_HEIGHT + insets.bottom : insets.bottom) + 16;
+    useTabBarOverlap() + 16;
 
   const textColor = useThemeColor({}, 'text');
   const mutedColor = useThemeColor({}, 'neutral500');
   const primaryColor = useThemeColor({}, 'primary');
   const accentColor = useThemeColor({}, 'accent');
   const warningColor = useThemeColor({}, 'warning');
-  const dangerColor = useThemeColor({}, 'danger');
   const cardBackground = useThemeColor({}, 'cardBackground');
   const borderColor = useThemeColor({}, 'cardBorder');
-  const neutral100 = useThemeColor({}, 'neutral100');
   const neutral200 = useThemeColor({}, 'neutral200');
 
   // Modal state
@@ -424,7 +515,54 @@ export default function HistoryScreen() {
     [matchNumberMap],
   );
 
+  // ─── Filter Tab ──────────────────────────────────────────────────────────────
+
+  type FilterTab = 'all' | 'completed' | 'uncompleted';
+  const [filterTab, setFilterTab] = useState<FilterTab>('all');
+
+  const hasUnfinished = activeMatch !== null;
   const hasData = lifetimeMatches > 0;
+
+  const filteredArchive = useMemo(() => {
+    if (filterTab === 'uncompleted') return [];
+    return sortedArchive;
+  }, [filterTab, sortedArchive]);
+
+  const showCompletedSection = filterTab === 'all' || filterTab === 'completed';
+  const showUnfinishedSection = filterTab === 'all' || filterTab === 'uncompleted';
+
+  const FilterTabs = useCallback(
+    () => (
+      <View style={[styles.filterTabsRow, { backgroundColor: neutral200 }]}>
+        {(['all', 'completed', 'uncompleted'] as FilterTab[]).map((tab) => {
+          const active = filterTab === tab;
+          const label = tab === 'all' ? 'All' : tab === 'completed' ? 'Completed' : 'Uncompleted';
+          return (
+            <TouchableOpacity
+              key={tab}
+              style={[
+                styles.filterTab,
+                active && { backgroundColor: cardBackground },
+              ]}
+              onPress={() => setFilterTab(tab)}
+              activeOpacity={0.7}
+            >
+              <Text
+                style={[
+                  styles.filterTabText,
+                  { color: active ? textColor : mutedColor },
+                  active && { fontWeight: '800' },
+                ]}
+              >
+                {label}
+              </Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+    ),
+    [filterTab, cardBackground, textColor, mutedColor, neutral200],
+  );
 
   // ─── Dashboard Cards ────────────────────────────────────────────────────────
 
@@ -582,20 +720,40 @@ export default function HistoryScreen() {
       <View>
         <View style={styles.screenHeader}>
           <Text style={[styles.screenTitle, { color: textColor }]}>History</Text>
+          <HamburgerButton />
         </View>
 
-        {hasData && (
+        <FilterTabs />
+
+        {showUnfinishedSection && hasUnfinished && (
+          <View style={styles.section}>
+            <Text style={[styles.sectionTitle, { color: mutedColor }]}>UNFINISHED MATCHES</Text>
+            <UnfinishedMatchCard />
+          </View>
+        )}
+
+        {showCompletedSection && hasData && (
           <>
             <DashboardCards />
             <TokenLedger />
             <Text style={[styles.sectionTitle, { color: mutedColor, marginHorizontal: 16 }]}>
-              MATCH ARCHIVE
+              COMPLETED MATCHES
             </Text>
           </>
         )}
       </View>
     ),
-    [hasData, textColor, mutedColor, DashboardCards, TokenLedger],
+    [
+      hasData,
+      hasUnfinished,
+      showUnfinishedSection,
+      showCompletedSection,
+      textColor,
+      mutedColor,
+      FilterTabs,
+      DashboardCards,
+      TokenLedger,
+    ],
   );
 
   // ─── Match Card ───────────────────────────────────────────────────────────
@@ -678,34 +836,59 @@ export default function HistoryScreen() {
   // ─── Empty State ──────────────────────────────────────────────────────────
 
   const EmptyState = useCallback(
-    () => (
-      <View style={styles.emptyState}>
-        <View style={[styles.emptyIconRing, { borderColor: neutral200 }]}>
-          <MaterialIcons name="history" size={48} color={mutedColor} />
+    () => {
+      const isUncompletedFilter = filterTab === 'uncompleted';
+      const isCompletedFilter = filterTab === 'completed';
+      return (
+        <View style={styles.emptyState}>
+          <View style={[styles.emptyIconRing, { borderColor: neutral200 }]}>
+            <MaterialIcons
+              name={isUncompletedFilter ? 'pending' : 'history'}
+              size={48}
+              color={mutedColor}
+            />
+          </View>
+          <Text style={[styles.emptyTitle, { color: textColor }]}>
+            {isUncompletedFilter
+              ? 'No Unfinished Match'
+              : isCompletedFilter
+              ? 'No Completed Matches'
+              : 'Archive Empty'}
+          </Text>
+          <Text style={[styles.emptySubtext, { color: mutedColor }]}>
+            {isUncompletedFilter
+              ? 'There is no match currently in progress.'
+              : isCompletedFilter
+              ? 'Complete a match to see it here.'
+              : 'Complete a match to start tracking your history, stats, and token balances.'}
+          </Text>
         </View>
-        <Text style={[styles.emptyTitle, { color: textColor }]}>Archive Empty</Text>
-        <Text style={[styles.emptySubtext, { color: mutedColor }]}>
-          Complete a match to start tracking your history, stats, and token balances.
-        </Text>
-      </View>
-    ),
-    [textColor, mutedColor, neutral200],
+      );
+    },
+    [filterTab, textColor, mutedColor, neutral200],
   );
 
   // ─── Render ────────────────────────────────────────────────────────────────
 
+  const showEmptyState =
+    !hasData && !hasUnfinished
+    || (filterTab === 'completed' && !hasData)
+    || (filterTab === 'uncompleted' && !hasUnfinished);
+
+  const listData = showCompletedSection && hasData ? filteredArchive : [];
+
   return (
     <SafeScreen edges={['top']}>
       <FlatList
-        data={hasData ? sortedArchive : []}
+        data={listData}
         keyExtractor={(item) => item.matchId}
         renderItem={renderMatch}
         ListHeaderComponent={ListHeader}
-        ListEmptyComponent={EmptyState}
+        ListEmptyComponent={showEmptyState ? EmptyState : undefined}
         contentContainerStyle={[
           styles.listContent,
           { paddingBottom: listBottomPadding },
-          !hasData && styles.listContentEmpty,
+          showEmptyState && styles.listContentEmpty,
         ]}
         showsVerticalScrollIndicator={false}
       />
@@ -740,6 +923,9 @@ const styles = StyleSheet.create({
 
   // Screen Header
   screenHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingTop: 12,
     paddingBottom: 8,
@@ -747,6 +933,114 @@ const styles = StyleSheet.create({
   screenTitle: {
     fontSize: 20,
     fontWeight: '900',
+  },
+
+  // Filter Tabs
+  filterTabsRow: {
+    flexDirection: 'row',
+    marginHorizontal: 16,
+    marginBottom: 16,
+    borderRadius: 10,
+    padding: 3,
+    gap: 2,
+  },
+  filterTab: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterTabText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+
+  // Unfinished match card
+  unfinishedCard: {
+    marginHorizontal: 16,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    padding: 14,
+    gap: 10,
+  },
+  unfinishedTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  unfinishedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  unfinishedBadgeText: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  unfinishedDate: {
+    fontSize: 11,
+  },
+  unfinishedPlayers: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  unfinishedMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  unfinishedMetaText: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  unfinishedDot: {
+    width: 3,
+    height: 3,
+    borderRadius: 1.5,
+    opacity: 0.5,
+  },
+  unfinishedActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  unfinishedBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+  unfinishedBtnText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  unfinishedBtnOutline: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1.5,
+  },
+  unfinishedBtnOutlineText: {
+    fontSize: 13,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
 
   // Dashboard

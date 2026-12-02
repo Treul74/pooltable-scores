@@ -4,7 +4,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useThemeColor } from '@/hooks/useThemeColor';
 import { BallChip } from './BallChip';
 import * as Haptics from 'expo-haptics';
-import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 
 interface BallStripProps {
   remainingBalls: number[];
@@ -17,6 +16,8 @@ export function BallStrip({ remainingBalls, activeBall, selectedBall, onSelectBa
   const backgroundColor = useThemeColor({}, 'background');
   const textColor = useThemeColor({}, 'text');
   const mutedColor = useThemeColor({}, 'neutral500');
+  const primaryColor = useThemeColor({}, 'primary');
+  const cardBorderColor = useThemeColor({}, 'cardBorder');
   const insets = useSafeAreaInsets();
 
   const targetBall = activeBall;
@@ -33,17 +34,14 @@ export function BallStrip({ remainingBalls, activeBall, selectedBall, onSelectBa
           <Text style={[styles.title, { color: textColor }]}>Live Table</Text>
           <Text style={[styles.subtitle, { color: mutedColor }]}>NUMERICAL ROTATION</Text>
         </View>
-        <View style={styles.actions}>
-          <MaterialIcons name="refresh" size={18} color={mutedColor} />
-          <MaterialIcons name="settings" size={18} color={mutedColor} />
-        </View>
+        <View style={styles.actions} />
       </View>
 
       <View style={styles.ballStripContainer}>
         {targetBall && (
           <View style={styles.targetContainer}>
             <Text style={[styles.label, { color: mutedColor }]}>TARGET</Text>
-            <View style={[styles.targetBall, { borderColor: selectedBall === targetBall ? useThemeColor({}, 'primary') : useThemeColor({}, 'cardBorder') }]}>
+            <View style={[styles.targetBall, { borderColor: selectedBall === targetBall ? primaryColor : cardBorderColor }]}>
               <BallChip number={targetBall} selected={selectedBall === targetBall} size="small" onPress={() => handleSelectBall(targetBall)} />
             </View>
           </View>
@@ -93,8 +91,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   actions: {
-    flexDirection: 'row',
-    gap: 12,
+    width: 44,
   },
   ballStripContainer: {
     flexDirection: 'row',

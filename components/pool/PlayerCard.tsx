@@ -1,7 +1,6 @@
-import React from 'react';
-import { StyleSheet, View, Text } from 'react-native';
 import { useThemeColor } from '@/hooks/useThemeColor';
-import { BallChip } from './BallChip';
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 interface PlayerCardProps {
   name: string;
@@ -9,8 +8,12 @@ interface PlayerCardProps {
   position: number;
   pointChips: number[];
   raceChips: number[];
+  noPointChips: number[];
   isActive: boolean;
   isEliminated: boolean;
+  /** When provided, card becomes pressable (manual selection mode). */
+  onPress?: () => void;
+  onLongPress?: () => void;
 }
 
 export function PlayerCard({
@@ -18,15 +21,21 @@ export function PlayerCard({
   score,
   pointChips,
   raceChips,
+  noPointChips,
   isActive,
   isEliminated,
+  onPress,
+  onLongPress,
 }: PlayerCardProps) {
   const backgroundColor = useThemeColor({}, 'cardBackground');
+  const primaryColor = useThemeColor({}, 'primary');
   const borderColor = useThemeColor({}, isActive ? 'primary' : 'cardBorder');
   const textColor = useThemeColor({}, 'text');
   const mutedColor = useThemeColor({}, 'neutral500');
 
-  return (
+  const isSelectable = !!onPress && !isEliminated;
+
+  const content = (
     <View
       style={[
         styles.container,
@@ -34,7 +43,14 @@ export function PlayerCard({
           backgroundColor,
           borderColor,
           opacity: isEliminated ? 0.5 : 1,
-          borderWidth: isActive ? 2 : 0,
+          borderWidth: isActive ? 2 : isSelectable ? 1 : 0,
+        },
+        isActive && isSelectable && {
+          shadowColor: primaryColor,
+          shadowOffset: { width: 0, height: 0 },
+          shadowOpacity: 0.55,
+          shadowRadius: 8,
+          elevation: 6,
         },
       ]}
     >
@@ -43,26 +59,41 @@ export function PlayerCard({
           style={[
             styles.name,
             {
-              color: textColor,
+              color: isActive && isSelectable ? primaryColor : textColor,
               textDecorationLine: isEliminated ? 'line-through' : 'none',
+              fontWeight: isActive && isSelectable ? '800' : '700',
             },
           ]}
         >
           {name}
         </Text>
+        {isSelectable && (
+          <View
+            style={[
+              styles.activePip,
+              {
+                backgroundColor: isActive ? primaryColor : borderColor,
+                opacity: isActive ? 1 : 0.3,
+              },
+            ]}
+          />
+        )}
       </View>
 
       <View style={styles.content}>
-        {/* Left: Point Chips */}
+        {/* Left: Point Chips + No Point Chips */}
         <View style={styles.chipsSection}>
           <View style={styles.chipsList}>
-            {pointChips.length > 0 ? (
-              pointChips.map((ball, index) => (
-                <View key={`point-${index}`} style={styles.miniChip}>
-                  <Text style={[styles.miniChipText, { color: textColor }]}>{ball}</Text>
-                </View>
-              ))
-            ) : null}
+            {pointChips.map((ball, index) => (
+              <View key={`point-${index}`} style={styles.miniChip}>
+                <Text style={[styles.miniChipText, { color: textColor }]}>{ball}</Text>
+              </View>
+            ))}
+            {noPointChips.map((ball, index) => (
+              <View key={`nop-${index}`} style={[styles.miniChip, styles.noPointChip]}>
+                <Text style={[styles.miniChipText, styles.noPointChipText]}>{ball}</Text>
+              </View>
+            ))}
           </View>
         </View>
 
@@ -72,21 +103,35 @@ export function PlayerCard({
           <Text style={[styles.totalLabel, { color: mutedColor }]}>TOTAL</Text>
         </View>
 
-        {/* Right: Race Chips (Red) */}
+        {/* Right: Race Chips */}
         <View style={styles.chipsSection}>
           <View style={styles.chipsList}>
-            {raceChips.length > 0 ? (
-              raceChips.map((ball, index) => (
-                <View key={`race-${index}`} style={[styles.miniChip, styles.raceChip]}>
-                  <Text style={[styles.miniChipText, styles.raceChipText]}>{ball}</Text>
-                </View>
-              ))
-            ) : null}
+            {raceChips.map((ball, index) => (
+              <View key={`race-${index}`} style={[styles.miniChip, styles.raceChip]}>
+                <Text style={[styles.miniChipText, styles.raceChipText]}>{ball}</Text>
+              </View>
+            ))}
           </View>
         </View>
       </View>
     </View>
   );
+
+  if (isSelectable) {
+    return (
+      <Pressable
+        onPress={onPress}
+        onLongPress={onLongPress}
+        delayLongPress={500}
+        android_ripple={{ color: primaryColor + '22' }}
+        style={({ pressed }) => [{ opacity: pressed ? 0.82 : 1 }]}
+      >
+        {content}
+      </Pressable>
+    );
+  }
+
+  return content;
 }
 
 const styles = StyleSheet.create({
@@ -99,11 +144,22 @@ const styles = StyleSheet.create({
   },
   header: {
     marginBottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
   name: {
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: -0.2,
+    flex: 1,
+  },
+  activePip: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    marginLeft: 6,
+    flexShrink: 0,
   },
   content: {
     flexDirection: 'row',
@@ -137,6 +193,15 @@ const styles = StyleSheet.create({
   },
   raceChipText: {
     color: '#ffffff',
+  },
+  noPointChip: {
+    backgroundColor: 'transparent',
+    borderWidth: 1.5,
+    borderColor: '#ef4444',
+  },
+  noPointChipText: {
+    color: '#ef4444',
+    textDecorationLine: 'line-through',
   },
   scoreSection: {
     alignItems: 'center',

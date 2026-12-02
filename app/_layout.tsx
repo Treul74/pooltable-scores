@@ -10,7 +10,9 @@ import 'react-native-reanimated';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AppSideMenu } from '@/components/navigation/AppSideMenu';
+import { ConfigErrorScreen } from '@/components/ConfigErrorScreen';
 import { SplashView } from '@/components/SplashView';
+import { supabaseConfigError } from '@/lib/supabaseClient';
 import { AppDataProvider, useAppData } from '@/contexts/AppDataContext';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { GameProvider, useGame } from '@/contexts/GameContext';
@@ -180,6 +182,14 @@ export default function RootLayout() {
   const [loaded] = useFonts({
     SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
   });
+
+  if (supabaseConfigError) {
+    return (
+      <SafeAreaProvider>
+        <ConfigErrorScreen message={supabaseConfigError} />
+      </SafeAreaProvider>
+    );
+  }
 
   if (!loaded) {
     return (

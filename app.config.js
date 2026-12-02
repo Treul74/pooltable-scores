@@ -1,9 +1,23 @@
 // Expo CLI loads .env / .env.local automatically, so dotenv is not needed.
 
+// The app can't start without Supabase settings. On EAS Build they come from the
+// project's EAS environment variables (eas.json "environment"). Stop the build
+// here instead of shipping an app that closes as soon as it opens.
+const hasSupabaseUrl = !!process.env.EXPO_PUBLIC_SUPABASE_URL;
+const hasSupabaseKey = !!(
+  process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY
+);
+if (process.env.EAS_BUILD === 'true' && (!hasSupabaseUrl || !hasSupabaseKey)) {
+  throw new Error(
+    'Missing EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY for this build. ' +
+      'Add them to this EAS project for the build environment: npx eas-cli env:list --environment preview',
+  );
+}
+
 export default {
   expo: {
     name: "Pool Tablescore",
-    slug: "pooltable-scores",
+    slug: "pooltablescore",
     version: "1.0.0",
     orientation: "portrait",
     icon: "./assets/images/icon.png",
@@ -73,15 +87,15 @@ export default {
     extra: {
       router: {},
       eas: {
-        projectId: "4e4b8a20-75fb-4416-84c4-90e28258e42f"
+        projectId: "158c8283-f092-4ae9-826f-edc5074bf021"
       },
       SUPABASE_URL: process.env.EXPO_PUBLIC_SUPABASE_URL,
       SUPABASE_ANON_KEY:
         process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
     },
-    owner: "treul",
+    owner: "mr-74",
     updates: {
-      url: "https://u.expo.dev/4e4b8a20-75fb-4416-84c4-90e28258e42f"
+      url: "https://u.expo.dev/158c8283-f092-4ae9-826f-edc5074bf021"
     },
     runtimeVersion: {
       policy: "appVersion"

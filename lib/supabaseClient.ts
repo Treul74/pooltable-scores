@@ -10,11 +10,15 @@ const supabaseKey =
   process.env.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
   process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 
-if (!supabaseUrl || !supabaseKey) {
-  throw new Error(
-    'Missing Supabase env vars. Ensure they are set in .env or app.config.js extra.'
-  );
-}
+/**
+ * Set when the build has no Supabase settings. The root layout shows it instead
+ * of the app: throwing here would close a release build with no message.
+ */
+export const supabaseConfigError: string | null =
+  supabaseUrl && supabaseKey
+    ? null
+    : 'This build is missing its server settings (EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY).';
+if (supabaseConfigError) console.error(`[supabase] ${supabaseConfigError}`);
 
 const isServer = Platform.OS === 'web' && typeof window === 'undefined';
 
@@ -24,7 +28,9 @@ const isServer = Platform.OS === 'web' && typeof window === 'undefined';
  */
 export const AUTH_STORAGE_KEY = 'pool-tablescore.auth';
 
-export const supabase = createClient(supabaseUrl, supabaseKey, {
+// With settings missing, a placeholder keeps imports from crashing. The root layout
+// shows supabaseConfigError instead of the app; any request to it simply fails.
+export const supabase = createClient(supabaseUrl || 'https://not-configured.invalid', supabaseKey || 'missing', {
   auth: {
     storage: isServer ? undefined : AsyncStorage,
     storageKey: AUTH_STORAGE_KEY,

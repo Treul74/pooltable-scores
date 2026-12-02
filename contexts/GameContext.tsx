@@ -1,5 +1,6 @@
 import { initialMatchEngineState, matchEngineReducer } from '@/engine/numericalRotation/reducer';
 import type { IntentLogEntry, MatchSetup, MatchState, Outcome, Player, TurnLogEntry } from '@/engine/numericalRotation/types';
+import type { MatchPlayer } from '@/engine/players';
 import type { ActiveMatchDTO } from '@/storage/types';
 import { STORAGE_SCHEMA_VERSION } from '@/storage/types';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
@@ -15,7 +16,8 @@ type GameContextType = {
   /** True once the result of a finished game has been confirmed (and archived). */
   isConcluded: boolean;
 
-  startMatch: (startBall: number, endBall: number, playerNames: string[]) => void;
+  /** Start a game. Players come from the saved player list (AppData.registerLineup). */
+  startMatch: (startBall: number, endBall: number, players: MatchPlayer[]) => void;
   hydrateMatch: (dto: ActiveMatchDTO) => void;
 
   point: (resolvedBall: number) => void;
@@ -40,11 +42,6 @@ type GameContextType = {
 
 const GameContext = createContext<GameContextType | null>(null);
 
-function createPlayerId(name: string, index: number): string {
-  // Stable enough for in-memory; deterministic replay uses rotation, not IDs.
-  return `${name.trim().toLowerCase().replace(/\s+/g, '-')}-${index}-${Date.now().toString(36)}`;
-}
-
 export function GameProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(matchEngineReducer, initialMatchEngineState);
 
@@ -60,8 +57,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     for (const cb of persistListenersRef.current) cb(dto);
   }, []);
 
-  const startMatch = useCallback((startBall: number, endBall: number, playerNames: string[]) => {
-    const players = playerNames.map((name, index) => ({ id: createPlayerId(name, index), name }));
+  const startMatch = useCallback((startBall: number, endBall: number, players: MatchPlayer[]) => {
     dispatch({ type: 'START_MATCH', payload: { startBall, endBall, players } });
   }, []);
 

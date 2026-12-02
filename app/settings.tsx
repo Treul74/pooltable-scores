@@ -100,6 +100,7 @@ export default function SettingsScreen() {
         startBall: setup.startBall,
         endBall: setup.endBall,
         players: setup.players.map((p) => p.name),
+        playerIds: setup.players.map((p) => p.id),
       });
     }
     resetMatch({ keepSetup: true });

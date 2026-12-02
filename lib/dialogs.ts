@@ -33,7 +33,10 @@ export function confirmAction({
   destructive = false,
 }: ConfirmOptions): Promise<boolean> {
   if (Platform.OS === 'web') {
-    return Promise.resolve(!!globalThis.confirm?.(message ? `${title}\n\n${message}` : title));
+    // The browser's box only has OK and Cancel: say what they mean when the labels differ.
+    const buttons = cancelText !== 'Cancel' ? `\n\nOK = ${confirmText}, Cancel = ${cancelText}` : '';
+    const text = (message ? `${title}\n\n${message}` : title) + buttons;
+    return Promise.resolve(!!globalThis.confirm?.(text));
   }
   return new Promise((resolve) => {
     Alert.alert(

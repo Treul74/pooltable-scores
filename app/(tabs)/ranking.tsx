@@ -11,7 +11,6 @@ import {
 import { useAnimatedValue } from '@/hooks/useAnimatedValue';
 import { useGame } from '@/contexts/GameContext';
 import { useHistory } from '@/contexts/HistoryContext';
-import { playerKey } from '@/engine/history';
 import { getSortedStandings } from '@/engine/numericalRotation/replayLogs';
 import { useTabBarOverlap } from '@/hooks/useTabBarOverlap';
 import { useThemeColor } from '@/hooks/useThemeColor';
@@ -42,7 +41,7 @@ const TAB_W = 100;
 
 export default function RankingScreen() {
   const { match } = useGame();
-  const { matches } = useHistory();
+  const { matches, playerProfiles } = useHistory();
   const listBottomPadding = useTabBarOverlap() + 16;
 
   const [mode, setMode] = useState<Mode>('match');
@@ -130,21 +129,23 @@ export default function RankingScreen() {
 
   // ─── Global derived values ────────────────────────────────────────────────
   const globalStats = useMemo<PlayerStats[]>(() => {
+    // Players are grouped by their saved-list id and shown with their current name.
+    const nameById = new Map(playerProfiles.map((p) => [p.id, p.name]));
     const map = new Map<string, PlayerStats>();
     for (const m of matches) {
       for (const s of m.finalStandings) {
-        const key = playerKey(s.name);
-        if (!map.has(key)) {
-          map.set(key, { id: key, name: s.name, totalWins: 0, totalPoints: 0, gamesPlayed: 0 });
+        const id = s.playerId;
+        if (!map.has(id)) {
+          map.set(id, { id, name: nameById.get(id) ?? s.name, totalWins: 0, totalPoints: 0, gamesPlayed: 0 });
         }
-        const entry = map.get(key)!;
+        const entry = map.get(id)!;
         entry.gamesPlayed += 1;
         entry.totalPoints += s.finalScore;
         if (s.playerId === m.winnerId) entry.totalWins += 1;
       }
     }
     return Array.from(map.values());
-  }, [matches]);
+  }, [matches, playerProfiles]);
 
   const globalSorted = useMemo<PlayerStats[]>(() => {
     return [...globalStats].sort((a, b) => {
@@ -160,11 +161,11 @@ export default function RankingScreen() {
     const sorted = [...matches].sort((a, b) => b.timestamp - a.timestamp);
     for (const stats of globalStats) {
       const participated = sorted.filter((m) =>
-        m.finalStandings.some((p) => playerKey(p.name) === stats.id)
+        m.finalStandings.some((p) => p.playerId === stats.id)
       );
       let streak = 0;
       for (const m of participated) {
-        const entry = m.finalStandings.find((p) => playerKey(p.name) === stats.id);
+        const entry = m.finalStandings.find((p) => p.playerId === stats.id);
         if (entry?.finalRank === 1) streak++;
         else break;
       }

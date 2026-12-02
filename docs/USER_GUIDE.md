@@ -15,8 +15,11 @@ Pool Tablescore keeps score for numerical-rotation pool. New users also get a
 
 ## Playing a match (Live tab)
 
-1. Tap **Configure Rules & Players**, add at least two players (in turn order)
-   and choose the ball range, for example 1–15.
+1. Tap **Configure Rules & Players** and add at least two players in turn order:
+   tap a saved player, or type a new name. If you type a name that is already
+   saved, you are asked whether it is the same person. A different person needs a
+   different name (for example "Mike T"), so you can tell them apart.
+   Then choose the ball range, for example 1–15.
 2. Tap **START GAME**. The **target ball** is the lowest ball still on the table.
 3. Record each shot for the player whose card is highlighted:
 
@@ -65,7 +68,13 @@ Every entry of the current game, grouped by round.
 - Every confirmed game, with its winner, victory method and full log.
 - **Balances**: each win is +1 token and each loss −1. Tokens are a scorekeeping
   tally only, with no money value. **Mark Paid** sets a player's balance back to 0.
-- Players are matched across games by name (capitals and extra spaces ignored).
+- Each saved player keeps their own stats and balance across games.
+
+## Players (side menu)
+
+- Everyone you have added to a game. **Rename** a player to fix a typo or a
+  nickname; their games and balance are kept.
+- Players with no saved games can be deleted.
 
 ## Settings
 

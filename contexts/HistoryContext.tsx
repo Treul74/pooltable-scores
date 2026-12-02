@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useMemo } from 'react';
 
 import { useAppData } from '@/contexts/AppDataContext';
+import { playersWithGames } from '@/engine/players';
 import {
   settleProfileBalance,
   type FinalStandingEntry,
@@ -52,7 +53,9 @@ const HistoryContext = createContext<HistoryContextType | null>(null);
 
 /** Read-only views of the match archive, plus the few History actions. Data lives in AppDataContext. */
 export function HistoryProvider({ children }: { children: React.ReactNode }) {
-  const { matchArchive, playerProfiles, removeArchivedMatch, setPlayerProfiles } = useAppData();
+  const { matchArchive, playerProfiles: allPlayers, removeArchivedMatch, setPlayerProfiles } = useAppData();
+  // History only shows players with saved games; new players live in the player list.
+  const playerProfiles = useMemo(() => playersWithGames(allPlayers), [allPlayers]);
 
   const matches = useMemo(() => matchArchive.map(toMatchArchive), [matchArchive]);
 
@@ -62,8 +65,8 @@ export function HistoryProvider({ children }: { children: React.ReactNode }) {
   );
 
   const settleBalance = useCallback(
-    (profileId: string) => void setPlayerProfiles(settleProfileBalance(playerProfiles, profileId)),
-    [playerProfiles, setPlayerProfiles],
+    (profileId: string) => void setPlayerProfiles(settleProfileBalance(allPlayers, profileId)),
+    [allPlayers, setPlayerProfiles],
   );
 
   const outstandingBalance = useMemo(

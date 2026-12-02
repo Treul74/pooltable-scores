@@ -138,6 +138,11 @@ export function AppSideMenu() {
     setTimeout(() => router.push('/history'), 150);
   }, [closeMenu]);
 
+  const handlePlayers = useCallback(() => {
+    closeMenu();
+    setTimeout(() => router.push('/players'), 150);
+  }, [closeMenu]);
+
   const handleAbout = useCallback(() => {
     closeMenu();
     setTimeout(() => router.push('/about'), 150);
@@ -369,6 +374,19 @@ export function AppSideMenu() {
               <MaterialIcons name="history" size={20} color={primary} />
             </View>
             <Text style={[styles.menuItemLabel, { color: text }]}>History</Text>
+            <MaterialIcons name="chevron-right" size={20} color={muted} />
+          </TouchableOpacity>
+
+          {/* Players */}
+          <TouchableOpacity
+            style={[styles.menuItem, { borderBottomColor: border }]}
+            onPress={handlePlayers}
+            activeOpacity={0.7}
+          >
+            <View style={[styles.menuItemIcon, { backgroundColor: primary + '18' }]}>
+              <MaterialIcons name="people" size={20} color={primary} />
+            </View>
+            <Text style={[styles.menuItemLabel, { color: text }]}>Players</Text>
             <MaterialIcons name="chevron-right" size={20} color={muted} />
           </TouchableOpacity>
 

@@ -22,6 +22,7 @@ contexts/             React state shared across screens (see "State" below)
 engine/               Pure game and history rules. No React, no storage, fully unit tested.
   numericalRotation/  Scoring engine: reducer + replay of the shot log
   history.ts          Archiving finished games, player stats and token balances
+  players.ts          The saved player list: names, ids, renames, upgrading old data
   __tests__/          Jest tests for the engine
 lib/                  Services: Supabase client and repository, avatar cache, app tour flag
 storage/              AsyncStorage keys, JSON helpers, stored data types and validators
@@ -71,8 +72,15 @@ replay", and can never leave the match in an inconsistent state.
   first, then to Supabase (`lib/supabaseRepo.ts`).
 - On sign-in (and app start) `AppDataContext.syncWithSupabase` merges local and
   cloud data. Archived games are uploaded until `synced: true`.
-- **Player identity** across games is the normalized name (`playerKey`), because
-  every new game creates new player ids.
+- **Player identity:** every player in the saved player list (`engine/players.ts`)
+  has a permanent id. Games store it in `finalStandings[].playerId`, and stats and
+  balances are keyed by it, so renaming a player keeps their history. Names are
+  unique in the list (case and extra spaces ignored); Game Setup asks "same player
+  or someone new?" when a typed name is already saved. The list is stored as
+  `PlayerProfile[]` (key `PLAYER_PROFILES`, table `player_profiles`).
+- **Old data:** earlier versions gave players a new id in every game.
+  `linkLegacyData` links those games to one player per name on every start and
+  sync; it leaves current data unchanged.
 - **Player profiles** are updated incrementally when a game is added or removed
   (`applyMatchToProfiles`), so settled balances stay settled. Never rebuild
   profiles from the archive except for a device with no saved profiles.

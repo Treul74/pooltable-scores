@@ -4,12 +4,15 @@ import { STORAGE_KEYS, getJSON, removeKey, setJSON, isActiveMatchDTO, isAppMeta,
 import { DEFAULT_APP_META } from '@/storage/defaults';
 import { migrateLegacyKvStoreToAsyncStorageIfNeeded } from '@/storage/migrateLegacy';
 import type { ActiveMatchDTO, AppMeta, ArchiveMatchEntry } from '@/storage/types';
+import { applyMatchToProfiles, buildProfilesFromArchive, type PlayerProfile } from '@/engine/history';
 import {
-  applyMatchToProfiles,
-  buildProfilesFromArchive,
-  mergeProfilesByName,
-  type PlayerProfile,
-} from '@/engine/history';
+  linkLegacyData,
+  registerLineup as registerLineupRule,
+  removePlayer as removePlayerRule,
+  renamePlayer as renamePlayerRule,
+  type LineupEntry,
+  type MatchPlayer,
+} from '@/engine/players';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isCreatingAccount, supabase } from '@/lib/supabaseClient';
 import {
@@ -80,10 +83,26 @@ function mergeProfiles(
   local: PlayerProfile[],
   remote: { profile: PlayerProfile; updatedAtMs: number }[],
 ): PlayerProfile[] {
-  // Offline-first: this device's profiles (with its settlements) win. A new
-  // device has none yet, so it takes the profiles saved in the cloud.
-  if (local.length > 0) return local;
-  return mergeProfilesByName(remote.map((r) => r.profile));
+  // Offline-first: this device's copy of a player (with its settlements and
+  // renames) wins. Players only in the cloud are added.
+  const localIds = new Set(local.map((p) => p.id));
+  return [...local, ...remote.map((r) => r.profile).filter((p) => !localIds.has(p.id))];
+}
+
+/**
+ * Link games and players saved by older app versions (see linkLegacyData).
+ * Changed games are flagged for upload. Without saved players, their stats
+ * are rebuilt from the games.
+ */
+function linkPlayers(
+  profiles: PlayerProfile[],
+  archive: ArchiveMatchEntry[],
+): { profiles: PlayerProfile[]; archive: ArchiveMatchEntry[] } {
+  const linked = linkLegacyData(profiles, archive);
+  const changed = new Set(linked.changedMatchIds);
+  const nextArchive = linked.archive.map((m) => (changed.has(m.matchId) ? { ...m, synced: false } : m));
+  const nextProfiles = profiles.length === 0 ? buildProfilesFromArchive(nextArchive) : linked.players;
+  return { profiles: nextProfiles, archive: nextArchive };
 }
 
 function mergeAppMeta(local: AppMeta, remote: { meta: AppMeta; updatedAtMs: number } | null): AppMeta {
@@ -119,6 +138,12 @@ type AppDataContextType = {
   removeArchivedMatch: (matchId: string) => Promise<void>;
 
   setPlayerProfiles: (next: PlayerProfile[]) => Promise<void>;
+  /** Save new names from a Game Setup lineup to the player list; returns the game's players. */
+  registerLineup: (lineup: LineupEntry[]) => Promise<MatchPlayer[]>;
+  /** Rename a saved player. Check the name with checkPlayerName first. */
+  renamePlayer: (id: string, name: string) => Promise<void>;
+  /** Delete a saved player who has no saved games. */
+  removePlayer: (id: string) => Promise<void>;
 
   setAppMeta: (next: AppMeta) => Promise<void>;
   updateAppMeta: (patch: Partial<AppMeta>) => Promise<void>;
@@ -171,11 +196,16 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       const localMeta = appMetaRef.current;
 
       const mergedActive = mergeActiveMatch(localActive, remote.activeMatch);
-      const mergedArchive = mergeArchive(localArchive, remote.matchArchive);
-      const mergedProfiles = mergeProfiles(localProfiles, remote.playerProfiles);
+      const { profiles: mergedProfiles, archive: mergedArchive } = linkPlayers(
+        mergeProfiles(localProfiles, remote.playerProfiles),
+        mergeArchive(localArchive, remote.matchArchive),
+      );
       const mergedMeta = mergeAppMeta(localMeta, remote.appMeta);
 
       // Persist merged snapshot locally (cache remains source for UI reads).
+      activeMatchRef.current = mergedActive;
+      matchArchiveRef.current = mergedArchive;
+      playerProfilesRef.current = mergedProfiles;
       setActiveMatchState(mergedActive);
       setMatchArchiveState(mergedArchive);
       setPlayerProfilesState(mergedProfiles);
@@ -227,16 +257,21 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
           : [];
 
       const profilesRaw = await getJSON<unknown>(STORAGE_KEYS.PLAYER_PROFILES);
-      const profiles =
-        Array.isArray(profilesRaw) && profilesRaw.length > 0
-          ? mergeProfilesByName(profilesRaw as PlayerProfile[]) // also upgrades old per-game ids
-          : buildProfilesFromArchive(archive);
+      const storedProfiles = Array.isArray(profilesRaw) ? (profilesRaw as PlayerProfile[]) : [];
+      const { profiles, archive: linkedArchive } = linkPlayers(storedProfiles, archive);
+      const upgraded = linkedArchive.some((m, i) => m !== archive[i]) || profiles.length !== storedProfiles.length;
+      if (upgraded) {
+        await Promise.all([
+          setJSON(STORAGE_KEYS.MATCH_ARCHIVE, linkedArchive),
+          setJSON(STORAGE_KEYS.PLAYER_PROFILES, profiles),
+        ]);
+      }
 
       const active = await getJSON<ActiveMatchDTO>(STORAGE_KEYS.ACTIVE_MATCH, { validate: isActiveMatchDTO, clearOnFail: true });
 
       if (!cancelled) {
         setAppMetaState(meta);
-        setMatchArchiveState(archive);
+        setMatchArchiveState(linkedArchive);
         setPlayerProfilesState(profiles);
         setActiveMatchState(active);
         setIsBootstrapped(true);
@@ -331,15 +366,18 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     void replacePlayerProfilesRemote(next);
   }, []);
 
-  const addArchivedMatch = useCallback(async (entry: ArchiveMatchEntry) => {
+  const addArchivedMatch = useCallback(async (newEntry: ArchiveMatchEntry) => {
     const prev = matchArchiveRef.current;
-    if (prev.some((m) => m.matchId === entry.matchId)) return;
+    if (prev.some((m) => m.matchId === newEntry.matchId)) return;
+    // A game started before the player list existed still has per-game ids: link it.
+    const linked = linkLegacyData(playerProfilesRef.current, [newEntry]);
+    const entry = linked.archive[0];
     const next = [...prev, entry];
     matchArchiveRef.current = next;
     setMatchArchiveState(next);
     await Promise.all([
       setJSON(STORAGE_KEYS.MATCH_ARCHIVE, next),
-      setPlayerProfiles(applyMatchToProfiles(playerProfilesRef.current, entry, 1)),
+      setPlayerProfiles(applyMatchToProfiles(linked.players, entry, 1)),
     ]);
     if (await upsertArchivedMatchRemote(entry)) markArchiveSynced(new Set([entry.matchId]));
   }, [setPlayerProfiles, markArchiveSynced]);
@@ -356,6 +394,20 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       setPlayerProfiles(applyMatchToProfiles(playerProfilesRef.current, removed, -1)),
     ]);
     void deleteArchivedMatchRemote(matchId);
+  }, [setPlayerProfiles]);
+
+  const registerLineup = useCallback(async (lineup: LineupEntry[]) => {
+    const { players, matchPlayers } = registerLineupRule(playerProfilesRef.current, lineup);
+    if (players.length !== playerProfilesRef.current.length) await setPlayerProfiles(players);
+    return matchPlayers;
+  }, [setPlayerProfiles]);
+
+  const renamePlayer = useCallback(async (id: string, name: string) => {
+    await setPlayerProfiles(renamePlayerRule(playerProfilesRef.current, id, name));
+  }, [setPlayerProfiles]);
+
+  const removePlayer = useCallback(async (id: string) => {
+    await setPlayerProfiles(removePlayerRule(playerProfilesRef.current, id));
   }, [setPlayerProfiles]);
 
   const setAppMeta = useCallback(async (next: AppMeta) => {
@@ -385,6 +437,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     addArchivedMatch,
     removeArchivedMatch,
     setPlayerProfiles,
+    registerLineup,
+    renamePlayer,
+    removePlayer,
     setAppMeta,
     updateAppMeta,
   }), [
@@ -399,6 +454,9 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
     addArchivedMatch,
     removeArchivedMatch,
     setPlayerProfiles,
+    registerLineup,
+    renamePlayer,
+    removePlayer,
     setAppMeta,
     updateAppMeta,
   ]);

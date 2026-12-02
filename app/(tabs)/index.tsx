@@ -7,6 +7,7 @@ import { PlayerCard } from '@/components/pool/PlayerCard';
 import { ScoringPanel } from '@/components/pool/ScoringPanel';
 import { SafeModal, useSafeOverlayPadding } from '@/components/SafeModal';
 import { useAppData } from '@/contexts/AppDataContext';
+import type { MatchPlayer } from '@/engine/players';
 import { useGame } from '@/contexts/GameContext';
 import { useGameSettings } from '@/contexts/GameSettingsContext';
 import { useTabBarOverlap } from '@/hooks/useTabBarOverlap';
@@ -17,7 +18,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type PendingAction = { type: 'RACE' | 'NO_POINT'; ball: number } | null;
-type PendingStart = { startBall: number; endBall: number; playerNames: string[] } | null;
+type PendingStart = { startBall: number; endBall: number; players: MatchPlayer[] } | null;
 
 export default function LiveScreen() {
   const {
@@ -109,15 +110,15 @@ export default function LiveScreen() {
    * modal instead of immediately starting (which would silently overwrite it).
    * The setup form data is preserved in `pendingStart` so nothing is lost.
    */
-  const handleStartGame = (startBall: number, endBall: number, playerNames: string[]) => {
+  const handleStartGame = (startBall: number, endBall: number, players: MatchPlayer[]) => {
     // A saved match is either in progress or finished but not yet confirmed.
     const hasStaleActiveMatch = activeMatch !== null;
     if (hasStaleActiveMatch) {
       // Stash params and show conflict modal — do NOT clear the form.
-      setPendingStart({ startBall, endBall, playerNames });
+      setPendingStart({ startBall, endBall, players });
       return;
     }
-    startMatch(startBall, endBall, playerNames);
+    startMatch(startBall, endBall, players);
   };
 
   const handleConflictResume = () => {
@@ -130,7 +131,7 @@ export default function LiveScreen() {
   const handleConflictDiscard = () => {
     if (!pendingStart) return;
     clearActiveMatch();
-    startMatch(pendingStart.startBall, pendingStart.endBall, pendingStart.playerNames);
+    startMatch(pendingStart.startBall, pendingStart.endBall, pendingStart.players);
     setPendingStart(null);
   };
 

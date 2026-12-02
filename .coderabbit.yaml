@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+reviews:
+  profile: chill
+  high_level_summary: true
+  poem: false
+  review_status: false
+  collapse_walkthrough: true
+  # Review code only: exclude docs, markdown, assets, lockfiles, generated/build output.
+  path_filters:
+    - "!**/*.md"
+    - "!**/*.mdx"
+    - "!**/*.txt"
+    - "!docs/**"
+    - "!.claude/**"
+    - "!.vscode/**"
+    - "!.expo/**"
+    - "!dist/**"
+    - "!node_modules/**"
+    - "!assets/**"
+    - "!**/*.{png,jpg,jpeg,gif,svg,ico,webp,ttf,otf,mp3,wav,mp4}"
+    - "!package-lock.json"
+    - "!**/*.lock"
+    - "!**/*.json"
+    - "package.json"
+    - "!**/*.snap"
+    - "!constants/legalContent.ts"
+    - "!constants/legal.ts"
+    - "!components/legal/**"
+    - "!.env*"
+  auto_review:
+    enabled: true
+    drafts: false
+    ignore_title_keywords:
+      - "WIP"
+      - "docs"
+      - "chore: bump"
+chat:
+  auto_reply: true

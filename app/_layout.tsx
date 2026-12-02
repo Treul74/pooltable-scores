@@ -203,6 +203,7 @@ export default function RootLayout() {
                     <Stack.Screen name="(auth)" options={{ headerShown: false }} />
                     <Stack.Screen name="settings" options={{ headerShown: false }} />
                     <Stack.Screen name="profile" options={{ headerShown: false }} />
+                    <Stack.Screen name="players" options={{ headerShown: false }} />
                     <Stack.Screen name="about" options={{ headerShown: false }} />
                     <Stack.Screen name="privacy" options={{ headerShown: false, title: 'Privacy Policy' }} />
                     <Stack.Screen name="terms" options={{ headerShown: false, title: 'Terms & Conditions' }} />

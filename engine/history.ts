@@ -3,8 +3,8 @@
  * keeping each player's lifetime stats and token balance.
  *
  * Pure functions only (no React, no storage), so they can be unit tested and
- * shared by every screen. Players are identified across games by their name
- * (case- and space-insensitive), because each new game gives players new ids.
+ * shared by every screen. Players are identified across games by the permanent
+ * id from the saved player list (see players.ts), so renaming keeps their stats.
  */
 import { getSortedStandings } from './numericalRotation/replayLogs';
 import type { MatchSetup, MatchState, TurnLogEntry } from './numericalRotation/types';
@@ -19,8 +19,9 @@ export interface FinalStandingEntry {
   finalRank: number;
 }
 
+/** One saved player: their identity and lifetime stats. */
 export interface PlayerProfile {
-  /** Stable across games: see playerKey(). */
+  /** Permanent id. Games store it in finalStandings[].playerId. */
   id: string;
   name: string;
   lifetimeWins: number;
@@ -42,7 +43,7 @@ export interface ArchivedMatchResult {
   logs: TurnLogEntry[];
 }
 
-/** Identity of a player across games: "  Alice " and "alice" are the same player. */
+/** Name comparison key: "  Alice " and "alice" are the same name. */
 export function playerKey(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLowerCase();
 }
@@ -80,10 +81,11 @@ export function buildArchivedMatch(
   };
 }
 
-function emptyProfile(name: string): PlayerProfile {
+/** A player with no games yet. */
+export function createProfile(id: string, name: string): PlayerProfile {
   return {
-    id: playerKey(name),
-    name: name.trim(),
+    id,
+    name: name.trim().replace(/s+/g, ' '),
     lifetimeWins: 0,
     lifetimePoints: 0,
     totalGamesPlayed: 0,
@@ -95,60 +97,38 @@ function emptyProfile(name: string): PlayerProfile {
 /**
  * Add (direction 1) or remove (direction -1) one match's effect on the profiles.
  * Applying changes this way, instead of recomputing from the whole archive,
- * keeps settled balances settled.
+ * keeps settled balances settled. Players stay in the list when their last
+ * game is removed; the player list screen can delete them.
  */
 export function applyMatchToProfiles(
   profiles: PlayerProfile[],
   match: Pick<ArchivedMatchResult, 'winnerId' | 'finalStandings'>,
   direction: 1 | -1 = 1,
 ): PlayerProfile[] {
-  const byKey = new Map(profiles.map((p) => [p.id, { ...p }]));
+  const byId = new Map(profiles.map((p) => [p.id, { ...p }]));
   for (const s of match.finalStandings) {
-    const key = playerKey(s.name);
-    const p = byKey.get(key) ?? emptyProfile(s.name);
+    const existing = byId.get(s.playerId);
+    if (!existing && direction === -1) continue; // nothing to take back
+    const p = existing ?? createProfile(s.playerId, s.name);
     const won = s.playerId === match.winnerId;
-    p.name = s.name.trim() || p.name;
     p.totalGamesPlayed += direction;
     p.lifetimePoints += direction * s.finalScore;
     p.totalRaces += direction * s.racesCommitted;
     p.lifetimeWins += direction * (won ? 1 : 0);
     p.tokenBalance += direction * (won ? 1 : -1);
-    if (p.totalGamesPlayed <= 0) byKey.delete(key); // no games left: drop the profile
-    else byKey.set(key, p);
+    byId.set(p.id, p);
   }
-  return [...byKey.values()];
+  return [...byId.values()];
 }
 
-/** Compute profiles from scratch (no settlements). Used when no saved profiles exist. */
+/**
+ * Compute profiles from scratch (no settlements). Used when no saved profiles
+ * exist. The archive must already refer to player ids (see linkLegacyData).
+ */
 export function buildProfilesFromArchive(matches: ArchivedMatchResult[]): PlayerProfile[] {
   return [...matches]
     .sort((a, b) => a.timestamp - b.timestamp)
     .reduce<PlayerProfile[]>((profiles, m) => applyMatchToProfiles(profiles, m, 1), []);
-}
-
-/**
- * Older app versions keyed profiles by a per-game player id, so one person could
- * have several profiles. Merge them by name, keeping their stats and balances.
- */
-export function mergeProfilesByName(profiles: PlayerProfile[]): PlayerProfile[] {
-  const byKey = new Map<string, PlayerProfile>();
-  for (const p of profiles) {
-    const key = playerKey(p.name);
-    const prev = byKey.get(key);
-    if (!prev) {
-      byKey.set(key, { ...p, id: key, name: p.name.trim() });
-      continue;
-    }
-    byKey.set(key, {
-      ...prev,
-      lifetimeWins: prev.lifetimeWins + p.lifetimeWins,
-      lifetimePoints: prev.lifetimePoints + p.lifetimePoints,
-      totalGamesPlayed: prev.totalGamesPlayed + p.totalGamesPlayed,
-      tokenBalance: prev.tokenBalance + p.tokenBalance,
-      totalRaces: prev.totalRaces + p.totalRaces,
-    });
-  }
-  return [...byKey.values()];
 }
 
 export function settleProfileBalance(profiles: PlayerProfile[], profileId: string): PlayerProfile[] {

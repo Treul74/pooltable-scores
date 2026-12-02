@@ -8,7 +8,10 @@ const GAME_SETTINGS_KEY = 'GAME_SETTINGS';
 export type LastSetup = {
   startBall: number;
   endBall: number;
+  /** Player names, in turn order. */
   players: string[];
+  /** Saved-list ids of those players (missing in setups saved by older versions). */
+  playerIds?: string[];
 };
 
 export type GameSettings = {

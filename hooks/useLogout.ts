@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import { useCallback } from 'react';
 
 import { useAuth } from '@/contexts/AuthContext';
@@ -29,8 +28,7 @@ export function useLogout() {
         if (!confirmed) return false;
       }
       closeMatchKeepSaved(); // the unfinished game stays saved for next time
-      await signOut();
-      router.replace('/(auth)/sign-in');
+      await signOut(); // the root layout's protected routes then show sign-in
       return true;
     },
     [signOut, closeMatchKeepSaved],

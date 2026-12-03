@@ -1,5 +1,5 @@
-import { Tabs, router } from 'expo-router';
-import React, { useEffect } from 'react';
+import { Tabs } from 'expo-router';
+import React from 'react';
 import { Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -17,14 +17,8 @@ export default function TabLayout() {
   const colorScheme = useColorScheme();
   const insets = useSafeAreaInsets();
   // `user` stays set offline (cached session), so the tabs keep working without internet.
+  // The root layout's protected routes send signed-out users to sign-in.
   const { user, authLoading } = useAuth();
-
-  useEffect(() => {
-    if (!authLoading && !user) {
-      router.replace('/(auth)/sign-in');
-    }
-  }, [user, authLoading]);
-
   if (authLoading || !user) return null;
 
   return (

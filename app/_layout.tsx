@@ -3,7 +3,7 @@ import { AppState, AppStateStatus, LogBox, Platform } from 'react-native';
 
 import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
 import { useFonts } from 'expo-font';
-import { Stack, router, useSegments } from 'expo-router';
+import { Stack, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-reanimated';
@@ -120,40 +120,52 @@ function AutoResume() {
   const { activeMatch } = useAppData();
   const { hydrateMatch, match } = useGame();
   const { settings } = useGameSettings();
+  const { user, authLoading } = useAuth();
   const resumedRef = useRef(false);
 
   useEffect(() => {
+    // Signed out: the saved game waits until the user signs in again.
+    if (authLoading || !user) return;
     if (resumedRef.current || !settings.autoResumeUnfinishedMatch || !activeMatch || match) return;
     resumedRef.current = true;
     hydrateMatch(activeMatch);
-    router.push('/');
-  }, [settings.autoResumeUnfinishedMatch, activeMatch, match, hydrateMatch]);
+    router.navigate('/'); // to the Live tab, without adding another screen
+  }, [settings.autoResumeUnfinishedMatch, activeMatch, match, hydrateMatch, user, authLoading]);
 
   return null;
 }
 
-const PUBLIC_ROUTES = new Set(['privacy', 'terms', 'delete-account']);
-
-function AuthGuard() {
+/**
+ * The app's screens. Expo Router's protected routes decide what a signed-in or
+ * signed-out user can open, and move them when that changes (sign in / log out).
+ * One rule in one place: competing redirects used to stack the sign-in screen on
+ * top of the tabs, with a stray header and back arrow.
+ */
+function RootStack() {
   // `user` (not `session`) so an offline, signed-in user isn't sent to sign-in.
   const { user, authLoading } = useAuth();
-  const segments = useSegments();
+  if (authLoading) return <SplashView />;
+  const signedIn = !!user;
 
-  useEffect(() => {
-    if (authLoading) return;
-    const inAuthGroup = segments[0] === '(auth)';
-    // Legal pages must be reachable while signed out (sign-up links + public web URLs for Google Play).
-    const isPublicPage = PUBLIC_ROUTES.has(segments[0] ?? '');
-    if (isPublicPage) return;
-
-    if (!user && !inAuthGroup) {
-      router.replace('/(auth)/sign-in');
-    } else if (user && inAuthGroup) {
-      router.replace('/');
-    }
-  }, [user, authLoading, segments]);
-
-  return null;
+  return (
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Protected guard={signedIn}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="settings" />
+        <Stack.Screen name="profile" />
+        <Stack.Screen name="players" />
+        <Stack.Screen name="about" />
+      </Stack.Protected>
+      <Stack.Protected guard={!signedIn}>
+        <Stack.Screen name="(auth)" />
+      </Stack.Protected>
+      {/* Legal pages stay open to everyone (sign-up links, public URLs for Google Play). */}
+      <Stack.Screen name="privacy" options={{ title: 'Privacy Policy' }} />
+      <Stack.Screen name="terms" options={{ title: 'Terms & Conditions' }} />
+      <Stack.Screen name="delete-account" options={{ title: 'Delete Account' }} />
+      <Stack.Screen name="+not-found" />
+    </Stack>
+  );
 }
 
 function BootstrappedProviders({ children }: { children: React.ReactNode }) {
@@ -208,20 +220,8 @@ export default function RootLayout() {
             <GameSettingsProvider>
               <BootstrappedProviders>
                 <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-                  <Stack>
-                    <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-                    <Stack.Screen name="(auth)" options={{ headerShown: false }} />
-                    <Stack.Screen name="settings" options={{ headerShown: false }} />
-                    <Stack.Screen name="profile" options={{ headerShown: false }} />
-                    <Stack.Screen name="players" options={{ headerShown: false }} />
-                    <Stack.Screen name="about" options={{ headerShown: false }} />
-                    <Stack.Screen name="privacy" options={{ headerShown: false, title: 'Privacy Policy' }} />
-                    <Stack.Screen name="terms" options={{ headerShown: false, title: 'Terms & Conditions' }} />
-                    <Stack.Screen name="delete-account" options={{ headerShown: false, title: 'Delete Account' }} />
-                    <Stack.Screen name="+not-found" />
-                  </Stack>
-                  <StatusBar style="auto" />
-                  <AuthGuard />
+                  <RootStack />
+                  <StatusBar style="light" />
                 </ThemeProvider>
               </BootstrappedProviders>
             </GameSettingsProvider>

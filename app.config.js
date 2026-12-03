@@ -22,7 +22,7 @@ export default {
     orientation: "portrait",
     icon: "./assets/images/icon.png",
     scheme: "pool-tablescore",
-    userInterfaceStyle: "automatic",
+    userInterfaceStyle: "dark",
     ios: {
       supportsTablet: true,
       bundleIdentifier: "com.sweatyhands.pooltablescore",
@@ -64,7 +64,7 @@ export default {
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 200,
           "resizeMode": "contain",
-          "backgroundColor": "#ffffff"
+          "backgroundColor": "#09090b"
         }
       ],
       "expo-sqlite",

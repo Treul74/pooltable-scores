@@ -66,10 +66,8 @@ export default function SignInScreen() {
     const result = await signIn(normalizedEmail, password);
     setLoading(false);
 
-    if (result.ok) {
-      router.replace('/');
-      return;
-    }
+    // On success the root layout's protected routes open the app.
+    if (result.ok) return;
     if (result.code === 'email_not_confirmed') {
       setError('Please verify your email before signing in.');
       setNeedsVerification(true); // offer "Enter verification code"

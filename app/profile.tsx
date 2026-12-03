@@ -271,18 +271,14 @@ export default function ProfileScreen() {
       return;
     }
     // The account is gone on the server, so wipe its data on this device too.
-    try {
-      resetMatch({ keepSetup: false });
-      await clearActiveMatch().catch(() => { });
-      await setMatchArchive([]).catch(() => { });
-      await setPlayerProfiles([]).catch(() => { });
-      await setAppMeta({ ...DEFAULT_APP_META }).catch(() => { });
-      await clearProfile().catch(() => { });
-      await AsyncStorage.removeItem('AUTH_USER_ID').catch(() => { });
-      await signOut();
-    } finally {
-      router.replace('/(auth)/sign-in');
-    }
+    resetMatch({ keepSetup: false });
+    await clearActiveMatch().catch(() => { });
+    await setMatchArchive([]).catch(() => { });
+    await setPlayerProfiles([]).catch(() => { });
+    await setAppMeta({ ...DEFAULT_APP_META }).catch(() => { });
+    await clearProfile().catch(() => { });
+    await AsyncStorage.removeItem('AUTH_USER_ID').catch(() => { });
+    await signOut(); // the root layout's protected routes then show sign-in
   };
 
   const handleDeleteAccount = async () => {
@@ -307,7 +303,7 @@ export default function ProfileScreen() {
     );
   }
 
-  // Guest fallback (should be rare because AuthGuard redirects)
+  // Guest fallback (should be rare because the root layout's protected routes redirect)
   if (!authUser) {
     return (
       <View style={[st.screen, { backgroundColor: bg }]}>

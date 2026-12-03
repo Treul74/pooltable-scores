@@ -64,7 +64,11 @@ replay", and can never leave the match in an inconsistent state.
 `app/_layout.tsx` wires them together:
 - `PersistenceWatcher` saves the live match and archives it once it's concluded.
 - `AutoResume` reopens a saved game on launch.
-- `AuthGuard` sends signed-out users to sign in.
+- `RootStack` uses Expo Router protected routes (`Stack.Protected`): signed-out
+  users only reach `(auth)` and the legal pages, signed-in users never see `(auth)`.
+  Don't add `router.replace` redirects for sign-in / log out; the guards move the user.
+- The app always uses its dark design (`hooks/useColorScheme.ts`,
+  `userInterfaceStyle: "dark"`), whatever the phone's light/dark setting.
 
 ## Data and sync
 

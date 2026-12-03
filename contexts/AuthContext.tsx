@@ -1,12 +1,17 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { isAuthApiError, type Session, type User } from '@supabase/supabase-js';
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
-import { clearStoredAuthCredentials, isCreatingAccount, setCreatingAccount, supabase } from '@/lib/supabaseClient';
+import {
+  clearStoredAuthCredentials,
+  isCreatingAccount,
+  revokeSessionOnServer,
+  setCreatingAccount,
+  supabase,
+} from '@/lib/supabaseClient';
 
 /** Last signed-in user, kept so the app opens signed-in while offline. */
 const CACHED_USER_KEY = 'AUTH_CACHED_USER';
-const SIGN_OUT_NETWORK_TIMEOUT_MS = 4000;
 
 type AuthContextType = {
   /** Live Supabase session. Null while offline with an expired token, or when signed out. */
@@ -16,7 +21,13 @@ type AuthContextType = {
   authLoading: boolean;
   /** True when signed in from the local cache because Supabase can't be reached right now. */
   isOfflineSession: boolean;
-  /** Sign out and remove every stored login credential, online or offline. */
+  /** Sign in with email and password. On success the user is signed in right away. */
+  signIn: (email: string, password: string) => Promise<SignInResult>;
+  /**
+   * Sign out of this device only: the login is removed from the device at once,
+   * then the session is ended on the server. Games and history stay on the
+   * device; they can only be reached by signing in again.
+   */
   signOut: () => Promise<void>;
   /**
    * Create an account WITHOUT signing in. When Supabase returns a session
@@ -37,6 +48,8 @@ export type CreateAccountResult =
   | { ok: true; needsEmailConfirmation: boolean }
   | { ok: false; error: string };
 export type AuthActionResult = { ok: true } | { ok: false; error: string };
+/** code is Supabase's error code (e.g. invalid_credentials, email_not_confirmed). */
+export type SignInResult = { ok: true } | { ok: false; error: string; code?: string };
 
 /** Turn Supabase auth errors into short, user-facing messages. */
 function friendlyAuthError(error: { message: string; code?: string; status?: number }): string {
@@ -68,9 +81,10 @@ async function saveProfileAndDropSession(userId: string, email: string, displayN
   const { error: profileError } = await supabase.from('user_profiles').upsert(row);
   if (profileError) console.error('Error creating user profile:', profileError);
 
-  // Drop the temporary session on this device only.
-  await supabase.auth.signOut({ scope: 'local' }).catch(() => { });
+  // Drop the temporary session: from the device first, then on the server.
+  const { data } = await supabase.auth.getSession();
   await clearStoredAuthCredentials();
+  if (data.session) void revokeSessionOnServer(data.session.access_token);
 }
 
 async function readCachedUser(): Promise<User | null> {
@@ -95,8 +109,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [cachedUser, setCachedUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  /**
+   * True after signing out until the next sign-in. A token refresh that was
+   * already running when the user signed out can still save its session;
+   * the auth listener drops it instead of signing the user back in.
+   */
+  const signedOutRef = useRef(false);
+  const sessionRef = useRef<Session | null>(null);
 
   const applySession = useCallback((next: Session | null) => {
+    sessionRef.current = next;
     setSession(next);
     if (next?.user) {
       setCachedUser(next.user);
@@ -105,6 +127,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const forgetUser = useCallback(() => {
+    sessionRef.current = null;
     setSession(null);
     setCachedUser(null);
     writeCachedUser(null);
@@ -145,9 +168,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, next) => {
+      // Keep this callback synchronous: supabase-js waits for it while holding its
+      // auth lock, so awaiting another Supabase call here can freeze sign-in.
       if (!mounted) return;
       // Sign-up's temporary session is ignored, so the app never flashes into the signed-in screens.
       if (isCreatingAccount() && event !== 'SIGNED_OUT') return;
+      // A refresh finishing after sign-out must not sign the user back in.
+      if (signedOutRef.current && event !== 'SIGNED_IN') {
+        if (next) void clearStoredAuthCredentials();
+        return;
+      }
       if (event === 'SIGNED_OUT') {
         forgetUser();
       } else if (next) {
@@ -162,23 +192,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [applySession, forgetUser]);
 
-  const signOut = useCallback(async () => {
-    // Update the UI immediately; never wait on the network to sign out.
-    forgetUser();
-
-    // Best effort: revoke the session on the server (may fail or hang offline).
+  const signIn = useCallback(async (email: string, password: string): Promise<SignInResult> => {
+    signedOutRef.current = false;
     try {
-      await Promise.race([
-        supabase.auth.signOut(),
-        new Promise((resolve) => setTimeout(resolve, SIGN_OUT_NETWORK_TIMEOUT_MS)),
-      ]);
-    } catch {
-      // ignore: local cleanup below still runs
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+      if (error) return { ok: false, error: friendlyAuthError(error), code: error.code };
+      if (!data.session) return { ok: false, error: 'Sign-in did not complete. Please try again.' };
+      // Set the user here rather than waiting for the auth listener, so the app
+      // opens as soon as sign-in returns.
+      applySession(data.session);
+      setAuthLoading(false);
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Could not reach the server. Check your connection and try again.' };
     }
+  }, [applySession]);
 
-    // Guarantee no credentials remain on the device, even if the call above failed.
+  const signOut = useCallback(async () => {
+    signedOutRef.current = true;
+    const accessToken = sessionRef.current?.access_token;
+
+    // 1. Remove the login from this device. The app switches to the sign-in
+    //    screen at once, online or offline.
+    forgetUser();
     await clearStoredAuthCredentials();
-    await AsyncStorage.multiRemove([CACHED_USER_KEY, 'LAST_USER_ID']).catch(() => { });
+    await AsyncStorage.removeItem(CACHED_USER_KEY).catch(() => { });
+
+    // 2. End this session on the server (other devices stay signed in). Not
+    //    awaited: it can't affect this device any more, so it may be slow or fail.
+    if (accessToken) void revokeSessionOnServer(accessToken);
   }, [forgetUser]);
 
   const createAccount = useCallback(async ({ email, password, displayName }: CreateAccountParams): Promise<CreateAccountResult> => {
@@ -250,12 +292,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       authLoading,
       isOfflineSession: !!user && !session,
+      signIn,
       signOut,
       createAccount,
       verifySignUpCode,
       resendSignUpCode,
     }),
-    [session, user, authLoading, signOut, createAccount, verifySignUpCode, resendSignUpCode],
+    [session, user, authLoading, signIn, signOut, createAccount, verifySignUpCode, resendSignUpCode],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -83,7 +83,8 @@ export function GameSettingsProvider({ children }: { children: React.ReactNode }
     syncFromSupabase();
     const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
       if (isCreatingAccount()) return; // sign-up's temporary session: not a real sign-in
-      syncFromSupabase();
+      // After the callback returns: it must not call Supabase while supabase-js holds its auth lock.
+      setTimeout(() => void syncFromSupabase(), 0);
     });
 
     return () => {

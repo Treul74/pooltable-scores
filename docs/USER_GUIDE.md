@@ -10,8 +10,12 @@ Pool Tablescore keeps score for numerical-rotation pool. New users also get a
   the 6-digit code from the email.
 - The app works offline once you've signed in: games, history and your profile
   photo are kept on the phone and sync to the cloud when you're back online.
-- **Log out** from the side menu. You can choose to keep or remove local match
-  history. **Delete account** is in Profile.
+- **Log out** from the side menu or Profile. Your games, history and settings
+  stay saved, but nobody can open them until you sign in again with your
+  password. An unfinished game is still there when you return. If a different
+  account signs in on the same phone, the previous account's data is removed
+  from the phone. To wipe everything from the phone, clear the app's storage
+  in Android settings. **Delete account** is in Profile.
 
 ## Playing a match (Live tab)
 

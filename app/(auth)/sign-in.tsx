@@ -1,5 +1,5 @@
 import { useThemeColor } from '@/hooks/useThemeColor';
-import { supabase } from '@/lib/supabaseClient';
+import { useAuth } from '@/contexts/AuthContext';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -34,6 +34,7 @@ export default function SignInScreen() {
   const danger = useThemeColor({}, 'danger');
   const success = useThemeColor({}, 'success');
 
+  const { signIn } = useAuth();
   const [email, setEmail] = useState(emailParam ?? '');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -60,40 +61,23 @@ export default function SignInScreen() {
     }
 
     setLoading(true);
+    // No pre-check against user_profiles: signed-out clients can't read it (RLS),
+    // and Supabase deliberately doesn't reveal whether an email is registered.
+    const result = await signIn(normalizedEmail, password);
+    setLoading(false);
 
-    try {
-      // No pre-check against user_profiles: signed-out clients can't read it (RLS),
-      // and Supabase deliberately doesn't reveal whether an email is registered.
-      const { data, error: authError } = await supabase.auth.signInWithPassword({
-        email: normalizedEmail,
-        password,
-      });
-
-      if (authError) {
-        setLoading(false);
-        if (authError.code === 'email_not_confirmed') {
-          setError('Please verify your email before signing in.');
-          setNeedsVerification(true); // offer "Enter verification code"
-        } else if (authError.message.includes('Invalid login credentials') || authError.message.includes('invalid_confirm_password')) {
-          setError('Email or password incorrect.');
-          setIsAccountMissing(true); // offer "Create Account" as a next step
-        } else {
-          setError(authError.message);
-        }
-        return;
-      }
-
-      if (data.session) {
-        router.replace('/');
-      } else {
-        setLoading(false);
-        setError('Sign-in successful but no session created. Please try again.');
-      }
-    } catch (err: any) {
-      setLoading(false);
-      setError(err.message || 'An unexpected error occurred.');
-    } finally {
-      setLoading(false);
+    if (result.ok) {
+      router.replace('/');
+      return;
+    }
+    if (result.code === 'email_not_confirmed') {
+      setError('Please verify your email before signing in.');
+      setNeedsVerification(true); // offer "Enter verification code"
+    } else if (result.code === 'invalid_credentials') {
+      setError('Email or password incorrect.');
+      setIsAccountMissing(true); // offer "Create Account" as a next step
+    } else {
+      setError(result.error);
     }
   };
 

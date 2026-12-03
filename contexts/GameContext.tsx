@@ -31,6 +31,8 @@ type GameContextType = {
   editLog: (id: string, patch: Partial<Pick<IntentLogEntry, 'outcome' | 'resolvedBall' | 'value'>>) => void;
 
   resetMatch: (opts?: { keepSetup?: boolean }) => void;
+  /** Close the live game without deleting its saved copy (used on log out). */
+  closeMatchKeepSaved: () => void;
   nextMatch: () => void;
   /** Confirm the result of a finished game; it is then archived to History. */
   concludeMatch: () => void;
@@ -107,6 +109,13 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     dispatch({ type: 'RESET_MATCH', payload: opts });
   }, []);
 
+  /** Set before a reset whose empty state must not overwrite the saved game. */
+  const skipNextPersistRef = useRef(false);
+  const closeMatchKeepSaved = useCallback(() => {
+    skipNextPersistRef.current = true;
+    dispatch({ type: 'RESET_MATCH', payload: { keepSetup: false } });
+  }, []);
+
   const nextMatch = useCallback(() => dispatch({ type: 'NEXT_MATCH' }), []);
   const concludeMatch = useCallback(() => dispatch({ type: 'CONCLUDE_MATCH' }), []);
   const reopenMatch = useCallback(() => dispatch({ type: 'REOPEN_MATCH' }), []);
@@ -129,6 +138,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     deleteLog,
     editLog,
     resetMatch,
+    closeMatchKeepSaved,
     nextMatch,
     concludeMatch,
     reopenMatch,
@@ -151,6 +161,7 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     deleteLog,
     editLog,
     resetMatch,
+    closeMatchKeepSaved,
     nextMatch,
     concludeMatch,
     reopenMatch,
@@ -163,6 +174,11 @@ export function GameProvider({ children }: { children: React.ReactNode }) {
     const { setup, match, intents, matchId, startedAt } = state;
 
     if (debounceRef.current) clearTimeout(debounceRef.current);
+
+    if (skipNextPersistRef.current) {
+      skipNextPersistRef.current = false; // closed on log out: keep the saved game
+      return;
+    }
 
     if (!setup || !match || !matchId) {
       debounceRef.current = setTimeout(() => notifyPersist(null), 200);

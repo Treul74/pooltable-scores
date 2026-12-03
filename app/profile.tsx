@@ -24,6 +24,7 @@ import { useAppData } from '@/contexts/AppDataContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useGame } from '@/contexts/GameContext';
 import { useUserProfile } from '@/contexts/UserProfileContext';
+import { useLogout } from '@/hooks/useLogout';
 import { useThemeColor } from '@/hooks/useThemeColor';
 import { supabase } from '@/lib/supabaseClient';
 import { deleteMyAccount } from '@/lib/supabaseRepo';
@@ -74,6 +75,7 @@ export default function ProfileScreen() {
   const { profile, isProfileReady, avatarDisplayUri, updateProfile, clearProfile } = useUserProfile();
   const { clearActiveMatch, setMatchArchive, setPlayerProfiles, setAppMeta } = useAppData();
   const { resetMatch } = useGame();
+  const logout = useLogout();
 
   const bg = useThemeColor({}, 'background');
   const text = useThemeColor({}, 'text');
@@ -255,46 +257,8 @@ export default function ProfileScreen() {
     );
   };
 
-  const performLogout = async (opts: { keepHistory: boolean }) => {
-    try {
-      await clearActiveMatch().catch(() => { });
-      await setAppMeta({ ...DEFAULT_APP_META }).catch(() => { });
-      resetMatch({ keepSetup: false });
-
-      if (!opts.keepHistory) {
-        await setMatchArchive([]).catch(() => { });
-        await setPlayerProfiles([]).catch(() => { });
-      }
-
-      await clearProfile().catch(() => { });
-      AsyncStorage.removeItem('AUTH_USER_ID').catch(() => { });
-
-      // Revokes the session when online and always wipes stored credentials.
-      await signOut();
-    } finally {
-      router.replace('/(auth)/sign-in');
-    }
-  };
-
   const handleLogout = () => {
-    // Alert buttons don't work on react-native-web, so use the browser's dialogs.
-    if (Platform.OS === 'web') {
-      if (!globalThis.confirm?.('Log out?')) return;
-      const keepHistory = !!globalThis.confirm?.(
-        'Keep your local match history on this device?\n\nOK = keep it, Cancel = remove it.',
-      );
-      void performLogout({ keepHistory });
-      return;
-    }
-    Alert.alert(
-      'Log out?',
-      'Are you sure you want to log out?\n\nDo you want to keep local match history on this device?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Log out (Keep history)', style: 'destructive', onPress: () => void performLogout({ keepHistory: true }) },
-        { text: 'Log out (Remove history)', style: 'destructive', onPress: () => void performLogout({ keepHistory: false }) },
-      ],
-    );
+    void logout();
   };
 
   const performDeleteAccount = async () => {
@@ -306,8 +270,19 @@ export default function ProfileScreen() {
       showMessage('Could not delete account', e?.message ?? 'Please check your connection and try again.');
       return;
     }
-    // Account is gone on the server; wipe everything on this device too.
-    await performLogout({ keepHistory: false });
+    // The account is gone on the server, so wipe its data on this device too.
+    try {
+      resetMatch({ keepSetup: false });
+      await clearActiveMatch().catch(() => { });
+      await setMatchArchive([]).catch(() => { });
+      await setPlayerProfiles([]).catch(() => { });
+      await setAppMeta({ ...DEFAULT_APP_META }).catch(() => { });
+      await clearProfile().catch(() => { });
+      await AsyncStorage.removeItem('AUTH_USER_ID').catch(() => { });
+      await signOut();
+    } finally {
+      router.replace('/(auth)/sign-in');
+    }
   };
 
   const handleDeleteAccount = async () => {

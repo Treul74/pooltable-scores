@@ -68,6 +68,31 @@ export async function clearStoredAuthCredentials(): Promise<void> {
   }
 }
 
+const REVOKE_TIMEOUT_MS = 5000;
+
+/**
+ * End one session on the server (scope "local": other devices stay signed in).
+ * Called directly instead of through supabase.auth.signOut(), which only removes
+ * the session from the device after the server answers: a slow answer could then
+ * remove a session the user has signed in with since. Never throws.
+ */
+export async function revokeSessionOnServer(accessToken: string): Promise<void> {
+  if (supabaseConfigError) return;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REVOKE_TIMEOUT_MS);
+  try {
+    await fetch(`${supabaseUrl}/auth/v1/logout?scope=local`, {
+      method: 'POST',
+      headers: { apikey: supabaseKey as string, Authorization: `Bearer ${accessToken}` },
+      signal: controller.signal,
+    });
+  } catch {
+    // Offline or slow: the session is already gone from this device.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Native apps: only refresh tokens while the app is in the foreground (Supabase's
 // recommended React Native setup). The browser handles this itself on web.
 if (Platform.OS !== 'web') {

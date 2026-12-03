@@ -1,21 +1,16 @@
-import { useAppData } from '@/contexts/AppDataContext';
 import { useAuth } from '@/contexts/AuthContext';
-import { useGame } from '@/contexts/GameContext';
 import { useMenu } from '@/contexts/MenuContext';
 import { useUserProfile } from '@/contexts/UserProfileContext';
+import { useLogout } from '@/hooks/useLogout';
 import { useThemeColor } from '@/hooks/useThemeColor';
-import { DEFAULT_APP_META } from '@/storage/defaults';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import React, { useCallback, useEffect } from 'react';
 import {
-  Alert,
   Animated,
   Modal,
-  Platform,
   Pressable,
   StyleProp,
   StyleSheet,
@@ -73,11 +68,9 @@ export function AppSideMenu() {
   const insets = useSafeAreaInsets();
   const menuWidth = screenWidth * MENU_RATIO;
 
-  const { clearActiveMatch, setMatchArchive, setPlayerProfiles, setAppMeta } = useAppData();
-  const { resetMatch } = useGame();
   // `user` stays available offline; `session` would be null without internet.
-  const { user: authUser, signOut } = useAuth();
-  const { profile, avatarDisplayUri, clearProfile } = useUserProfile();
+  const { user: authUser } = useAuth();
+  const { profile, avatarDisplayUri } = useUserProfile();
 
   const bg = useThemeColor({}, 'cardBackground');
   const text = useThemeColor({}, 'text');
@@ -153,74 +146,11 @@ export function AppSideMenu() {
     setTimeout(() => router.push('/profile'), 150);
   }, [closeMenu]);
 
-  const performLogout = useCallback(
-    async (opts: { keepHistory: boolean }) => {
-      closeMenu();
-
-      try {
-        // Sensitive state cleanup
-        await clearActiveMatch().catch(() => { });
-        await setAppMeta({ ...DEFAULT_APP_META }).catch(() => { });
-        resetMatch({ keepSetup: false });
-
-        if (!opts.keepHistory) {
-          await setMatchArchive([]).catch(() => { });
-          await setPlayerProfiles([]).catch(() => { });
-        }
-
-        // Clear local profile (incl. avatar URI)
-        await clearProfile().catch(() => { });
-
-        // Remove cached local user marker
-        AsyncStorage.removeItem('AUTH_USER_ID').catch(() => { });
-
-        // Revokes the session when online and always wipes stored credentials.
-        await signOut();
-      } finally {
-        // Always redirect, even if part of the cleanup failed
-        router.replace('/(auth)/sign-in');
-      }
-    },
-    [
-      closeMenu,
-      clearActiveMatch,
-      setAppMeta,
-      resetMatch,
-      setMatchArchive,
-      setPlayerProfiles,
-      clearProfile,
-      signOut,
-    ],
-  );
-
+  const logout = useLogout();
   const handleLogout = useCallback(() => {
-    // Alert buttons don't work on react-native-web, so use the browser's dialogs.
-    if (Platform.OS === 'web') {
-      if (!globalThis.confirm?.('Log out?')) return;
-      const keepHistory = !!globalThis.confirm?.(
-        'Keep your local match history on this device?\n\nOK = keep it, Cancel = remove it.',
-      );
-      void performLogout({ keepHistory });
-      return;
-    }
-    Alert.alert(
-      'Log out?',
-      'Are you sure you want to log out?\n\nDo you want to keep local match history on this device?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Log out (Keep history)',
-          style: 'destructive',
-          onPress: () => void performLogout({ keepHistory: true }),
-        },
-        {
-          text: 'Log out (Remove history)',
-          style: 'destructive',
-          onPress: () => void performLogout({ keepHistory: false }),
-        },
-      ],
-    );
-  }, [performLogout]);
+    closeMenu();
+    void logout();
+  }, [closeMenu, logout]);
 
   const handleGuestSignIn = useCallback(() => {
     closeMenu();

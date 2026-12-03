@@ -84,6 +84,12 @@ replay", and can never leave the match in an inconsistent state.
 - **Player profiles** are updated incrementally when a game is added or removed
   (`applyMatchToProfiles`), so settled balances stay settled. Never rebuild
   profiles from the archive except for a device with no saved profiles.
+- **Sign in / log out:** sign-in goes through `AuthContext.signIn`. Log out
+  (`hooks/useLogout.ts`) clears the stored login on the device first, then asks
+  the server to end this device's session (scope `local`, 5 s timeout), so a slow
+  network can't sign the user out again later. Local data is kept; `AUTH_USER_ID`
+  makes a different account's sign-in remove the previous account's data. The
+  unfinished game is kept (`closeMatchKeepSaved`). Delete account wipes local data.
 - **Security:** every Supabase table has row-level security; users can only read
   and write their own rows. The client only ever has the publishable key.
 
@@ -99,6 +105,10 @@ replay", and can never leave the match in an inconsistent state.
   `useMemo`, or reset a component with a `key`.
 - **Dialogs:** use `showMessage` / `confirmAction` from `lib/dialogs.ts`, not `Alert.alert`
   (its buttons do nothing on the web). Only menus with 3+ choices may use `Alert` on native.
+- **Auth listeners:** `supabase.auth.onAuthStateChange` callbacks must be
+  synchronous and must not call Supabase (`getSession`, queries). supabase-js
+  holds its auth lock while it runs them, so such a call can hang sign-in. Use the
+  session passed to the callback, or defer the work with `setTimeout(..., 0)`.
 - **Errors:** user-facing messages are short and say what to do next.
 
 ## Commands

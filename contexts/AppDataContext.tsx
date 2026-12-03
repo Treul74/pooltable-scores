@@ -290,9 +290,8 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!isBootstrapped) return;
 
-    const maybeResetForUser = async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      const userId = session?.user?.id ?? null;
+    /** When a different account signs in on this device, remove the previous account's data. */
+    const maybeResetForUser = async (userId: string | null) => {
       if (!userId) return;
 
       const existing = await AsyncStorage.getItem(LOCAL_USER_ID_KEY);
@@ -315,14 +314,22 @@ export function AppDataProvider({ children }: { children: React.ReactNode }) {
       await AsyncStorage.setItem(LOCAL_USER_ID_KEY, userId);
     };
 
-    maybeResetForUser().then(syncWithSupabase).catch(() => {});
+    supabase.auth
+      .getSession()
+      .then(({ data }) => maybeResetForUser(data.session?.user?.id ?? null))
+      .then(syncWithSupabase)
+      .catch(() => {});
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       if (isCreatingAccount()) return; // sign-up's temporary session: not a real sign-in
-      if (session?.user?.id) {
-        await maybeResetForUser();
-        await syncWithSupabase();
-      }
+      const userId = session?.user?.id;
+      if (!userId) return;
+      // Start the work after this callback returns. supabase-js waits for every
+      // listener while holding its auth lock, and the sync calls Supabase again:
+      // awaiting it here froze sign-in and left a stale sign-out to run later.
+      setTimeout(() => {
+        maybeResetForUser(userId).then(syncWithSupabase).catch(() => {});
+      }, 0);
     });
 
     return () => subscription.unsubscribe();
